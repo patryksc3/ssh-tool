@@ -3,10 +3,13 @@
 pub mod browser;
 pub mod dialogs;
 pub mod login;
+pub mod tabs;
+pub mod terminal;
 
 use eframe::egui;
 
 use crate::app::App;
+use crate::backend::Command;
 
 pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
     ui.horizontal(|ui| {
@@ -20,5 +23,16 @@ pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
                 app.error = None;
             }
         }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui.small_button("⚙").on_hover_text("Ustawienia").clicked() {
+                app.show_settings = !app.show_settings;
+                if app.show_settings && app.connected {
+                    app.send(Command::DetectEditors);
+                }
+            }
+            if app.connected && ui.small_button("Rozłącz").clicked() {
+                app.send(Command::Disconnect);
+            }
+        });
     });
 }

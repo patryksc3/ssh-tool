@@ -53,6 +53,31 @@ pub fn save_profiles(list: &[Profile]) {
     }
 }
 
+fn settings_path() -> Option<PathBuf> {
+    let dir = PathBuf::from(std::env::var_os("APPDATA")?).join("ssh-tool");
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir.join("settings.txt"))
+}
+
+pub fn load_editor() -> Option<String> {
+    let s = std::fs::read_to_string(settings_path()?).ok()?;
+    s.lines()
+        .find_map(|l| l.strip_prefix("editor="))
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(String::from)
+}
+
+pub fn save_editor(editor: Option<&str>) {
+    if let Some(p) = settings_path() {
+        let content = match editor {
+            Some(ed) => format!("editor={ed}\n"),
+            None => String::new(),
+        };
+        let _ = std::fs::write(p, content);
+    }
+}
+
 // Passwords go to the Windows Credential Manager, never to a plain file.
 fn entry(host: &str, port: &str, user: &str) -> Option<keyring::Entry> {
     keyring::Entry::new("ssh-tool", &format!("{user}@{host}:{port}")).ok()

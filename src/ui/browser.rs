@@ -2,116 +2,158 @@
 
 use eframe::egui;
 
-use crate::app::{App, Props};
+use crate::app::{App, Props, TabKind};
 use crate::backend::Command;
 use crate::util::{human, join, parent};
 
 impl App {
-    pub fn browser_ui(&mut self, ui: &mut egui::Ui) {
-        self.toolbar(ui);
-        ui.separator();
-        self.file_list(ui);
-    }
+    pub fn browser_ui(&mut self, ui: &mut egui::Ui, tab_idx: usize) {
+        let tab_id = self.tabs[tab_idx].id;
+        let mut go_path = None;
+        let mut mkdir_path = None;
+        let mut upload_files = None;
+        let mut edit_file = None;
+        let mut dl = None;
+        let mut del = None;
+        let mut prop = None;
 
-    fn toolbar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
-            if ui.button("⬆").on_hover_text("Folder wyżej").clicked() {
-                self.go(parent(&self.path));
-            }
-            if ui.button("⟳").on_hover_text("Odśwież").clicked() {
-                self.go(self.path.clone());
-            }
-            let w = ui.available_width() - 90.0;
-            let r = ui.add(egui::TextEdit::singleline(&mut self.path_input).desired_width(w));
-            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                self.go(self.path_input.clone());
-            }
-            if ui.button("Rozłącz").clicked() {
-                self.send(Command::Disconnect);
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut self.new_dir).hint_text("nowy folder").desired_width(150.0));
-            if ui.button("Utwórz").clicked() && !self.new_dir.trim().is_empty() {
-                let p = join(&self.path, self.new_dir.trim());
-                self.new_dir.clear();
-                self.send(Command::Mkdir { path: p });
-            }
-            if ui.button("Wyślij pliki…").clicked() {
-                if let Some(files) = rfd::FileDialog::new().pick_files() {
-                    self.send(Command::Upload { files, remote_dir: self.path.clone() });
+        if let TabKind::Browser(b) = &mut self.tabs[tab_idx].kind {
+            // Toolbar
+            ui.horizontal(|ui| {
+                if ui.button("⬆").on_hover_text("Folder wyżej").clicked() {
+                    go_path = Some(parent(&b.path));
+                }
+                if ui.button("⟳").on_hover_text("Odśwież").clicked() {
+                    go_path = Some(b.path.clone());
+                }
+                let w = ui.available_width() - 8.0;
+                let r = ui.add(egui::TextEdit::singleline(&mut b.path_input).desired_width(w));
+                if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    go_path = Some(b.path_input.clone());
+                }
+            });
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut b.new_dir)
+                        .hint_text("nowy folder")
+                        .desired_width(150.0),
+                );
+                if ui.button("Utwórz").clicked() && !b.new_dir.trim().is_empty() {
+                    mkdir_path = Some(join(&b.path, b.new_dir.trim()));
+                    b.new_dir.clear();
+                }
+                if ui.button("Wyślij pliki…").clicked() {
+                    if let Some(files) = rfd::FileDialog::new().pick_files() {
+                        upload_files = Some((files, b.path.clone()));
+                    }
+                }
+            });
+            ui.separator();
+
+            // File list
+            egui::ScrollArea::vertical()
+                .id_salt(("browser_scroll", tab_id))
+                .show(ui, |ui| {
+                    for e in &b.entries {
+                        ui.horizontal(|ui| {
+                            let icon = if e.is_dir { "📁" } else { "📄" };
+                            let r = ui.selectable_label(false, format!("{icon} {}", e.name));
+                            if e.is_dir && r.double_clicked() {
+                                go_path = Some(join(&b.path, &e.name));
+                            }
+                            if !e.is_dir {
+                                ui.weak(human(e.size));
+                            }
+                            r.context_menu(|ui| {
+                                if !e.is_dir && ui.button("Edytuj").clicked() {
+                                    edit_file = Some((e.clone(), join(&b.path, &e.name)));
+                                    ui.close();
+                                }
+                                if ui.button("Pobierz").clicked() {
+                                    dl = Some((e.clone(), join(&b.path, &e.name)));
+                                    ui.close();
+                                }
+                                if ui.button("Usuń").clicked() {
+                                    del = Some((e.clone(), b.path.clone()));
+                                    ui.close();
+                                }
+                                if ui.button("Właściwości").clicked() {
+                                    prop = Some((e.clone(), join(&b.path, &e.name)));
+                                    ui.close();
+                                }
+                            });
+                        });
+                    }
+                    if b.entries.is_empty() {
+                        ui.weak("(pusto) – przeciągnij tutaj pliki, aby je wysłać");
+                    }
+                });
+        }
+
+        if let Some(path) = go_path {
+            self.send(Command::List { tab_id, path });
+        }
+        if let Some(path) = mkdir_path {
+            self.send(Command::Mkdir { path });
+        }
+        if let Some((files, remote_dir)) = upload_files {
+            self.send(Command::Upload { files, remote_dir });
+        }
+        if let Some((_e, path)) = edit_file {
+            match self.editor.clone() {
+                Some(editor) => self.open_editor_tab(path, editor),
+                None => {
+                    self.pending_edit = Some(path);
+                    self.show_editor_picker = true;
+                    if self.available_editors.is_none() {
+                        self.send(Command::DetectEditors);
+                    }
                 }
             }
-        });
-    }
-
-    fn file_list(&mut self, ui: &mut egui::Ui) {
-        egui::ScrollArea::vertical().show(ui, |ui| {
-            let mut nav = None;
-            let mut dl = None;
-            let mut del = None;
-            let mut prop = None;
-            for e in &self.entries {
-                ui.horizontal(|ui| {
-                    let icon = if e.is_dir { "📁" } else { "📄" };
-                    let r = ui.selectable_label(false, format!("{icon} {}", e.name));
-                    if e.is_dir && r.double_clicked() {
-                        nav = Some(join(&self.path, &e.name));
-                    }
-                    if !e.is_dir {
-                        ui.weak(human(e.size));
-                    }
-                    r.context_menu(|ui| {
-                        if ui.button("Pobierz").clicked() {
-                            dl = Some(e.clone());
-                            ui.close();
-                        }
-                        if ui.button("Usuń").clicked() {
-                            del = Some(e.clone());
-                            ui.close();
-                        }
-                        if ui.button("Właściwości").clicked() {
-                            prop = Some(e.clone());
-                            ui.close();
-                        }
+        }
+        if let Some((e, remote)) = dl {
+            if e.is_dir {
+                if let Some(dir) = rfd::FileDialog::new()
+                    .set_title("Wybierz folder docelowy")
+                    .pick_folder()
+                {
+                    self.send(Command::Download {
+                        remote,
+                        local: dir.join(&e.name),
+                        is_dir: true,
                     });
+                }
+            } else if let Some(local) = rfd::FileDialog::new().set_file_name(&e.name).save_file() {
+                self.send(Command::Download {
+                    remote,
+                    local,
+                    is_dir: false,
                 });
             }
-            if self.entries.is_empty() {
-                ui.weak("(pusto) – przeciągnij tutaj pliki, aby je wysłać");
-            }
-            if let Some(p) = nav {
-                self.go(p);
-            }
-            if let Some(e) = dl {
-                let remote = join(&self.path, &e.name);
-                if e.is_dir {
-                    if let Some(dir) = rfd::FileDialog::new().set_title("Wybierz folder docelowy").pick_folder() {
-                        self.send(Command::Download { remote, local: dir.join(&e.name), is_dir: true });
-                    }
-                } else if let Some(local) = rfd::FileDialog::new().set_file_name(&e.name).save_file() {
-                    self.send(Command::Download { remote, local, is_dir: false });
-                }
-            }
-            if let Some(e) = del {
-                self.confirm_del = Some(e);
-            }
-            if let Some(e) = prop {
-                let path = join(&self.path, &e.name);
-                let size = if e.is_dir {
-                    self.send(Command::Properties { path: path.clone() });
-                    None
-                } else {
-                    Some(Ok(e.size))
-                };
-                self.props = Some(Props { name: e.name, path, is_dir: e.is_dir, size });
-            }
-        });
+        }
+        if let Some((e, _dir)) = del {
+            self.confirm_del = Some(e);
+        }
+        if let Some((e, path)) = prop {
+            let size = if e.is_dir {
+                self.send(Command::Properties { path: path.clone() });
+                None
+            } else {
+                Some(Ok(e.size))
+            };
+            self.props = Some(Props {
+                name: e.name,
+                path,
+                is_dir: e.is_dir,
+                size,
+            });
+        }
     }
 }
 
-/// Files dropped on the window are uploaded to the current folder.
+/// Files dropped on the window are uploaded to the active browser tab's folder.
 pub fn handle_drop(app: &mut App, ctx: &egui::Context) {
+    let Some(remote_dir) = app.active_browser_path() else { return };
     let dropped: Vec<_> = ctx.input(|i| {
         i.raw
             .dropped_files
@@ -121,23 +163,27 @@ pub fn handle_drop(app: &mut App, ctx: &egui::Context) {
             .collect()
     });
     if app.connected && !dropped.is_empty() {
-        app.send(Command::Upload { files: dropped, remote_dir: app.path.clone() });
+        app.send(Command::Upload { files: dropped, remote_dir });
     }
 }
 
-/// Semi-transparent overlay shown while dragging files over the window.
+/// Semi-transparent overlay shown while dragging files over an active browser tab.
 pub fn drop_overlay(app: &App, ctx: &egui::Context) {
     let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
+    let Some(path) = app.active_browser_path() else { return };
     if !(hovering && app.connected) {
         return;
     }
-    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop")));
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::unique("drop"),
+    ));
     let rect = ctx.content_rect();
     painter.rect_filled(rect, 0.0, egui::Color32::from_black_alpha(160));
     painter.text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
-        format!("Upuść, aby wysłać do {}", app.path),
+        format!("Upuść, aby wysłać do {path}"),
         egui::FontId::proportional(24.0),
         egui::Color32::WHITE,
     );
