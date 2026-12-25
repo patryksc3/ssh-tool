@@ -12,7 +12,18 @@ struct Props {
     size: Option<Result<u64, String>>,
 }
 
+struct Profile {
+    name: String,
+    host: String,
+    port: String,
+    user: String,
+}
+
 struct App {
+    profiles: Vec<Profile>,
+    show_form: bool,
+    edit_idx: Option<usize>,
+    name: String,
     props: Option<Props>,
     confirm_del: Option<Entry>,
     tx: UnboundedSender<Command>,
@@ -44,19 +55,21 @@ impl App {
                 .unwrap()
                 .block_on(backend::run(cmd_rx, ev_tx, ctx));
         });
-        let (host, port, user) = load_config().unwrap_or((String::new(), "22".into(), String::new()));
-        let password = load_password(&host, &port, &user).unwrap_or_default();
-        let remember = !password.is_empty() || host.is_empty();
+        let profiles = load_profiles();
         Self {
+            show_form: false,
+            edit_idx: None,
+            name: String::new(),
+            profiles,
+            host: String::new(),
+            port: "22".into(),
+            user: String::new(),
+            password: String::new(),
+            remember: true,
             props: None,
             confirm_del: None,
             tx,
             rx,
-            host,
-            port,
-            user,
-            password,
-            remember,
             connected: false,
             path: "/".into(),
             path_input: "/".into(),
@@ -81,6 +94,7 @@ impl App {
             match ev {
                 Event::Connected { home } => {
                     self.connected = true;
+                    self.show_form = false;
                     self.error = None;
                     self.status = "Połączono".into();
                     self.go(home);
@@ -101,6 +115,7 @@ impl App {
                 Event::Refresh => self.go(self.path.clone()),
                 Event::Disconnected => {
                     self.connected = false;
+                    self.show_form = false;
                     self.entries.clear();
                     self.status = "Rozłączono".into();
                 }
@@ -108,10 +123,110 @@ impl App {
         }
     }
 
+    fn connect_profile(&mut self, i: usize) {
+        let p = &self.profiles[i];
+        match load_password(&p.host, &p.port, &p.user) {
+            Some(pw) => {
+                self.error = None;
+                self.send(Command::Connect {
+                    host: p.host.clone(),
+                    port: p.port.parse().unwrap_or(22),
+                    user: p.user.clone(),
+                    auth: Auth::Password(pw),
+                });
+            }
+            None => {
+                // brak zapisanego hasła – poproś o wpisanie
+                self.open_form(Some(i));
+                self.error = Some("Brak zapisanego hasła – wpisz je i połącz".into());
+            }
+        }
+    }
+
+    fn open_form(&mut self, idx: Option<usize>) {
+        self.edit_idx = idx;
+        self.password.clear();
+        self.remember = true;
+        match idx {
+            Some(i) => {
+                let p = &self.profiles[i];
+                self.name = p.name.clone();
+                self.host = p.host.clone();
+                self.port = p.port.clone();
+                self.user = p.user.clone();
+                self.password = load_password(&p.host, &p.port, &p.user).unwrap_or_default();
+            }
+            None => {
+                self.name.clear();
+                self.host.clear();
+                self.port = "22".into();
+                self.user.clear();
+            }
+        }
+        self.error = None;
+        self.show_form = true;
+    }
+
     fn login_ui(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Połącz z serwerem SSH");
+        if !self.show_form {
+            self.accounts_ui(ui);
+        } else {
+            self.form_ui(ui);
+        }
+    }
+
+    fn accounts_ui(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Zapisane konta");
+        ui.add_space(8.0);
+        let mut connect = None;
+        let mut edit = None;
+        let mut delete = None;
+        egui::ScrollArea::vertical().max_height(ui.available_height() - 40.0).show(ui, |ui| {
+            for (i, p) in self.profiles.iter().enumerate() {
+                let text = egui::RichText::new(format!("{}\n{}@{}:{}", p.name, p.user, p.host, p.port));
+                let r = ui.add_sized([ui.available_width(), 44.0], egui::Button::new(text));
+                if r.clicked() {
+                    connect = Some(i);
+                }
+                r.context_menu(|ui| {
+                    if ui.button("Edytuj").clicked() {
+                        edit = Some(i);
+                        ui.close();
+                    }
+                    if ui.button("Usuń").clicked() {
+                        delete = Some(i);
+                        ui.close();
+                    }
+                });
+            }
+            if self.profiles.is_empty() {
+                ui.weak("Brak zapisanych kont.");
+            }
+        });
+        ui.add_space(8.0);
+        if ui.button("➕ Nowe dane logowania").clicked() {
+            self.open_form(None);
+        }
+        if let Some(i) = connect {
+            self.connect_profile(i);
+        }
+        if let Some(i) = edit {
+            self.open_form(Some(i));
+        }
+        if let Some(i) = delete {
+            let p = self.profiles.remove(i);
+            save_password(&p.host, &p.port, &p.user, None);
+            save_profiles(&self.profiles);
+        }
+    }
+
+    fn form_ui(&mut self, ui: &mut egui::Ui) {
+        ui.heading(if self.edit_idx.is_some() { "Edytuj konto" } else { "Nowe dane logowania" });
         ui.add_space(8.0);
         egui::Grid::new("login").num_columns(2).spacing([8.0, 8.0]).show(ui, |ui| {
+            ui.label("Nazwa:");
+            ui.text_edit_singleline(&mut self.name);
+            ui.end_row();
             ui.label("Host:");
             ui.text_edit_singleline(&mut self.host);
             ui.end_row();
@@ -125,27 +240,42 @@ impl App {
             ui.add(egui::TextEdit::singleline(&mut self.password).password(true));
             ui.end_row();
             ui.label("");
-            ui.checkbox(&mut self.remember, "Zapamiętaj dane logowania");
+            ui.checkbox(&mut self.remember, "Zapisz konto");
             ui.end_row();
         });
         ui.add_space(8.0);
-        if ui.button("Połącz").clicked() {
-            self.error = None;
-            let (h, p, u) = (self.host.trim().to_string(), self.port.trim().to_string(), self.user.trim().to_string());
-            if self.remember {
-                save_config(&h, &p, &u);
-                save_password(&h, &p, &u, Some(&self.password));
-            } else {
-                save_password(&h, &p, &u, None);
+        ui.horizontal(|ui| {
+            if ui.button("Wstecz").clicked() {
+                self.show_form = false;
+                self.error = None;
             }
-            let auth = Auth::Password(self.password.clone());
-            self.send(Command::Connect {
-                host: self.host.trim().into(),
-                port: self.port.trim().parse().unwrap_or(22),
-                user: self.user.trim().into(),
-                auth,
-            });
-        }
+            if ui.button("Połącz").clicked() {
+                self.error = None;
+                let (h, p, u) = (self.host.trim().to_string(), self.port.trim().to_string(), self.user.trim().to_string());
+                let name = if self.name.trim().is_empty() { h.clone() } else { self.name.trim().to_string() };
+                if let Some(i) = self.edit_idx {
+                    let old = &self.profiles[i];
+                    if (&old.host, &old.port, &old.user) != (&h, &p, &u) {
+                        save_password(&old.host, &old.port, &old.user, None);
+                    }
+                }
+                if self.remember {
+                    let prof = Profile { name, host: h.clone(), port: p.clone(), user: u.clone() };
+                    match self.edit_idx {
+                        Some(i) => self.profiles[i] = prof,
+                        None => self.profiles.push(prof),
+                    }
+                    save_profiles(&self.profiles);
+                    save_password(&h, &p, &u, Some(&self.password));
+                }
+                self.send(Command::Connect {
+                    host: h,
+                    port: p.parse().unwrap_or(22),
+                    user: u,
+                    auth: Auth::Password(self.password.clone()),
+                });
+            }
+        });
     }
 
     fn browser_ui(&mut self, ui: &mut egui::Ui) {
@@ -243,21 +373,38 @@ impl App {
     }
 }
 
-fn config_path() -> Option<std::path::PathBuf> {
+fn profiles_path() -> Option<std::path::PathBuf> {
     let dir = std::path::PathBuf::from(std::env::var_os("APPDATA")?).join("ssh-tool");
     std::fs::create_dir_all(&dir).ok()?;
-    Some(dir.join("config.txt"))
+    Some(dir.join("profiles.txt"))
 }
 
-fn load_config() -> Option<(String, String, String)> {
-    let s = std::fs::read_to_string(config_path()?).ok()?;
-    let mut l = s.lines();
-    Some((l.next()?.into(), l.next()?.into(), l.next()?.into()))
+// Format: nazwa<TAB>host<TAB>port<TAB>user, jedna linia na konto.
+fn load_profiles() -> Vec<Profile> {
+    let Some(s) = profiles_path().and_then(|p| std::fs::read_to_string(p).ok()) else {
+        return vec![];
+    };
+    s.lines()
+        .filter_map(|l| {
+            let mut f = l.split('\t');
+            Some(Profile {
+                name: f.next()?.into(),
+                host: f.next()?.into(),
+                port: f.next()?.into(),
+                user: f.next()?.into(),
+            })
+        })
+        .collect()
 }
 
-fn save_config(host: &str, port: &str, user: &str) {
-    if let Some(p) = config_path() {
-        let _ = std::fs::write(p, format!("{host}\n{port}\n{user}\n"));
+fn save_profiles(list: &[Profile]) {
+    if let Some(p) = profiles_path() {
+        let clean = |s: &str| s.replace(['\t', '\n', '\r'], " ");
+        let out: String = list
+            .iter()
+            .map(|x| format!("{}\t{}\t{}\t{}\n", clean(&x.name), clean(&x.host), clean(&x.port), clean(&x.user)))
+            .collect();
+        let _ = std::fs::write(p, out);
     }
 }
 
