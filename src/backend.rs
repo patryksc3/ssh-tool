@@ -3,6 +3,7 @@ use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
 use russh::client;
+use russh::ChannelMsg;
 use russh_sftp::client::SftpSession;
 use russh_sftp::protocol::OpenFlags;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -17,7 +18,8 @@ pub enum Command {
     Connect { host: String, port: u16, user: String, auth: Auth },
     List(String),
     Upload { files: Vec<PathBuf>, remote_dir: String },
-    Download { remote: String, local: PathBuf },
+    Download { remote: String, local: PathBuf, is_dir: bool },
+    Properties { path: String },
     Mkdir { path: String },
     Delete { path: String, is_dir: bool },
     Disconnect,
@@ -39,6 +41,7 @@ pub enum Event {
     Busy(bool),
     /// Po zakończeniu uploadu/usunięcia – odśwież listing
     Refresh,
+    Properties { path: String, size: Result<u64, String> },
     Disconnected,
 }
 
@@ -106,15 +109,25 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, tx: Sender<Event>, ctx: efr
                             Err(e) => send(Event::Error(format!("mkdir: {e}"))),
                         }
                     }
+                    Command::Properties { path } => {
+                        let size = match &session {
+                            Some(h) => match du(h, &path).await {
+                                Ok(n) => Ok(n),
+                                Err(_) => dir_size(&s, &path).await.map_err(|e| format!("{e:#}")),
+                            },
+                            None => Err("Brak połączenia".into()),
+                        };
+                        send(Event::Properties { path, size });
+                    }
                     Command::Delete { path, is_dir } => {
                         let r = if is_dir {
-                            s.remove_dir(path.clone()).await
+                            remove_recursive(&s, &path).await
                         } else {
-                            s.remove_file(path.clone()).await
+                            s.remove_file(path.clone()).await.map_err(Into::into)
                         };
                         match r {
                             Ok(_) => send(Event::Refresh),
-                            Err(e) => send(Event::Error(format!("Usuwanie: {e}"))),
+                            Err(e) => send(Event::Error(format!("Usuwanie: {e:#}"))),
                         }
                     }
                     Command::Upload { files, remote_dir } => {
@@ -129,10 +142,15 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, tx: Sender<Event>, ctx: efr
                         send(Event::Status("Wysyłanie zakończone".into()));
                         send(Event::Refresh);
                     }
-                    Command::Download { remote, local } => {
+                    Command::Download { remote, local, is_dir } => {
                         send(Event::Busy(true));
                         send(Event::Status(format!("Pobieranie {remote}...")));
-                        match download(&s, &remote, &local).await {
+                        let r = if is_dir {
+                            download_dir(&s, &remote, &local).await
+                        } else {
+                            download(&s, &remote, &local).await
+                        };
+                        match r {
                             Ok(_) => send(Event::Status(format!("Zapisano {}", local.display()))),
                             Err(e) => send(Event::Error(format!("Download: {e:#}"))),
                         }
@@ -229,6 +247,71 @@ fn upload_path<'a>(
                 dst.write_all(&buf[..n]).await?;
             }
             dst.shutdown().await?;
+        }
+        Ok(())
+    })
+}
+
+type BoxFut<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<T>> + Send + 'a>>;
+
+/// Rozmiar przez `du` na serwerze (szybko); wymaga GNU du.
+async fn du(h: &client::Handle<Handler>, path: &str) -> anyhow::Result<u64> {
+    let mut ch = h.channel_open_session().await?;
+    ch.exec(true, format!("du -sb -- '{}'", path.replace('\'', "'\\''"))).await?;
+    let mut out = Vec::new();
+    while let Some(m) = ch.wait().await {
+        if let ChannelMsg::Data { data } = m {
+            out.extend_from_slice(&data);
+        }
+    }
+    String::from_utf8_lossy(&out)
+        .split_whitespace()
+        .next()
+        .and_then(|x| x.parse().ok())
+        .ok_or_else(|| anyhow::anyhow!("du nie zadziałał"))
+}
+
+/// Awaryjnie: sumowanie rozmiarów przez SFTP.
+fn dir_size<'a>(s: &'a SftpSession, path: &'a str) -> BoxFut<'a, u64> {
+    Box::pin(async move {
+        let (canon, entries) = list(s, path).await?;
+        let mut total = 0;
+        for e in entries {
+            total += if e.is_dir { dir_size(s, &join(&canon, &e.name)).await? } else { e.size };
+        }
+        Ok(total)
+    })
+}
+
+fn remove_recursive<'a>(s: &'a SftpSession, path: &'a str) -> BoxFut<'a, ()> {
+    Box::pin(async move {
+        let (canon, entries) = list(s, path).await?;
+        for e in entries {
+            let p = join(&canon, &e.name);
+            if e.is_dir {
+                remove_recursive(s, &p).await?;
+            } else {
+                s.remove_file(p).await?;
+            }
+        }
+        s.remove_dir(canon).await?;
+        Ok(())
+    })
+}
+
+/// `local` to folder docelowy; w środku powstaje katalog o nazwie zdalnego.
+fn download_dir<'a>(s: &'a SftpSession, remote: &'a str, local: &'a Path) -> BoxFut<'a, ()> {
+    Box::pin(async move {
+        let (canon, entries) = list(s, remote).await?;
+        tokio::fs::create_dir_all(local).await?;
+        for e in entries {
+            let r = join(&canon, &e.name);
+            let l = local.join(&e.name);
+            if e.is_dir {
+                download_dir(s, &r, &l).await?;
+            } else {
+                download(s, &r, &l).await?;
+            }
         }
         Ok(())
     })

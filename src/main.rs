@@ -5,7 +5,16 @@ use eframe::egui;
 use std::sync::mpsc::{channel, Receiver};
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 
+struct Props {
+    name: String,
+    path: String,
+    is_dir: bool,
+    size: Option<Result<u64, String>>,
+}
+
 struct App {
+    props: Option<Props>,
+    confirm_del: Option<Entry>,
     tx: UnboundedSender<Command>,
     rx: Receiver<Event>,
     host: String,
@@ -39,6 +48,8 @@ impl App {
         let password = load_password(&host, &port, &user).unwrap_or_default();
         let remember = !password.is_empty() || host.is_empty();
         Self {
+            props: None,
+            confirm_del: None,
             tx,
             rx,
             host,
@@ -82,6 +93,11 @@ impl App {
                 Event::Status(s) => self.status = s,
                 Event::Error(e) => self.error = Some(e),
                 Event::Busy(b) => self.busy = b,
+                Event::Properties { path, size } => {
+                    if let Some(p) = self.props.as_mut().filter(|p| p.path == path) {
+                        p.size = Some(size);
+                    }
+                }
                 Event::Refresh => self.go(self.path.clone()),
                 Event::Disconnected => {
                     self.connected = false;
@@ -167,22 +183,29 @@ impl App {
             let mut nav = None;
             let mut dl = None;
             let mut del = None;
+            let mut prop = None;
             for e in &self.entries {
                 ui.horizontal(|ui| {
-                    if e.is_dir {
-                        if ui.selectable_label(false, format!("📁 {}", e.name)).double_clicked() {
-                            nav = Some(backend::join(&self.path, &e.name));
-                        }
-                    } else {
-                        ui.label(format!("📄 {}", e.name));
+                    let icon = if e.is_dir { "📁" } else { "📄" };
+                    let r = ui.selectable_label(false, format!("{icon} {}", e.name));
+                    if e.is_dir && r.double_clicked() {
+                        nav = Some(backend::join(&self.path, &e.name));
+                    }
+                    if !e.is_dir {
                         ui.weak(human(e.size));
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("🗑").on_hover_text("Usuń").clicked() {
-                            del = Some(e.clone());
-                        }
-                        if !e.is_dir && ui.small_button("⬇").on_hover_text("Pobierz").clicked() {
+                    r.context_menu(|ui| {
+                        if ui.button("Pobierz").clicked() {
                             dl = Some(e.clone());
+                            ui.close();
+                        }
+                        if ui.button("Usuń").clicked() {
+                            del = Some(e.clone());
+                            ui.close();
+                        }
+                        if ui.button("Właściwości").clicked() {
+                            prop = Some(e.clone());
+                            ui.close();
                         }
                     });
                 });
@@ -191,12 +214,27 @@ impl App {
                 self.go(p);
             }
             if let Some(e) = dl {
-                if let Some(local) = rfd::FileDialog::new().set_file_name(&e.name).save_file() {
-                    self.send(Command::Download { remote: backend::join(&self.path, &e.name), local });
+                let remote = backend::join(&self.path, &e.name);
+                if e.is_dir {
+                    if let Some(dir) = rfd::FileDialog::new().set_title("Wybierz folder docelowy").pick_folder() {
+                        self.send(Command::Download { remote, local: dir.join(&e.name), is_dir: true });
+                    }
+                } else if let Some(local) = rfd::FileDialog::new().set_file_name(&e.name).save_file() {
+                    self.send(Command::Download { remote, local, is_dir: false });
                 }
             }
             if let Some(e) = del {
-                self.send(Command::Delete { path: backend::join(&self.path, &e.name), is_dir: e.is_dir });
+                self.confirm_del = Some(e);
+            }
+            if let Some(e) = prop {
+                let path = backend::join(&self.path, &e.name);
+                let size = if e.is_dir {
+                    self.send(Command::Properties { path: path.clone() });
+                    None
+                } else {
+                    Some(Ok(e.size))
+                };
+                self.props = Some(Props { name: e.name, path, is_dir: e.is_dir, size });
             }
             if self.entries.is_empty() {
                 ui.weak("(pusto) – przeciągnij tutaj pliki, aby je wysłać");
@@ -297,6 +335,60 @@ impl eframe::App for App {
                 self.login_ui(ui);
             }
         });
+
+        let mut close_props = false;
+        if let Some(p) = &self.props {
+            egui::Window::new("Właściwości").collapsible(false).resizable(false).show(&ctx, |ui| {
+                ui.label(format!("Nazwa: {}", p.name));
+                ui.label(format!("Typ: {}", if p.is_dir { "folder" } else { "plik" }));
+                ui.label(format!("Ścieżka: {}", p.path));
+                match &p.size {
+                    None => {
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label("Obliczanie rozmiaru...");
+                        });
+                    }
+                    Some(Ok(n)) => {
+                        ui.label(format!("Rozmiar: {} ({} B)", human(*n), n));
+                    }
+                    Some(Err(e)) => {
+                        ui.colored_label(egui::Color32::LIGHT_RED, format!("Rozmiar: błąd ({e})"));
+                    }
+                }
+                if ui.button("Zamknij").clicked() {
+                    close_props = true;
+                }
+            });
+        }
+        if close_props {
+            self.props = None;
+        }
+
+        if let Some(e) = self.confirm_del.clone() {
+            let mut decision = None;
+            egui::Window::new("Potwierdź usunięcie").collapsible(false).resizable(false).show(&ctx, |ui| {
+                if e.is_dir {
+                    ui.label(format!("Usunąć folder \"{}\" wraz z całą zawartością?", e.name));
+                } else {
+                    ui.label(format!("Usunąć plik \"{}\"?", e.name));
+                }
+                ui.horizontal(|ui| {
+                    if ui.button("Usuń").clicked() {
+                        decision = Some(true);
+                    }
+                    if ui.button("Anuluj").clicked() {
+                        decision = Some(false);
+                    }
+                });
+            });
+            if let Some(yes) = decision {
+                if yes {
+                    self.send(Command::Delete { path: backend::join(&self.path, &e.name), is_dir: e.is_dir });
+                }
+                self.confirm_del = None;
+            }
+        }
 
         if hovering && self.connected {
             let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop")));
