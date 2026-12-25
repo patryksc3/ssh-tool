@@ -1,0 +1,322 @@
+mod backend;
+
+use backend::{Auth, Command, Entry, Event};
+use eframe::egui;
+use std::sync::mpsc::{channel, Receiver};
+use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
+
+struct App {
+    tx: UnboundedSender<Command>,
+    rx: Receiver<Event>,
+    host: String,
+    port: String,
+    user: String,
+    password: String,
+    remember: bool,
+    connected: bool,
+    path: String,
+    path_input: String,
+    entries: Vec<Entry>,
+    status: String,
+    error: Option<String>,
+    busy: bool,
+    new_dir: String,
+}
+
+impl App {
+    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let (tx, cmd_rx) = unbounded_channel();
+        let (ev_tx, rx) = channel();
+        let ctx = cc.egui_ctx.clone();
+        std::thread::spawn(move || {
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(backend::run(cmd_rx, ev_tx, ctx));
+        });
+        let (host, port, user) = load_config().unwrap_or((String::new(), "22".into(), String::new()));
+        let password = load_password(&host, &port, &user).unwrap_or_default();
+        let remember = !password.is_empty() || host.is_empty();
+        Self {
+            tx,
+            rx,
+            host,
+            port,
+            user,
+            password,
+            remember,
+            connected: false,
+            path: "/".into(),
+            path_input: "/".into(),
+            entries: vec![],
+            status: "Rozłączono".into(),
+            error: None,
+            busy: false,
+            new_dir: String::new(),
+        }
+    }
+
+    fn send(&self, c: Command) {
+        let _ = self.tx.send(c);
+    }
+
+    fn go(&self, p: String) {
+        self.send(Command::List(p));
+    }
+
+    fn poll(&mut self) {
+        while let Ok(ev) = self.rx.try_recv() {
+            match ev {
+                Event::Connected { home } => {
+                    self.connected = true;
+                    self.error = None;
+                    self.status = "Połączono".into();
+                    self.go(home);
+                }
+                Event::Listing { path, entries } => {
+                    self.path_input = path.clone();
+                    self.path = path;
+                    self.entries = entries;
+                }
+                Event::Status(s) => self.status = s,
+                Event::Error(e) => self.error = Some(e),
+                Event::Busy(b) => self.busy = b,
+                Event::Refresh => self.go(self.path.clone()),
+                Event::Disconnected => {
+                    self.connected = false;
+                    self.entries.clear();
+                    self.status = "Rozłączono".into();
+                }
+            }
+        }
+    }
+
+    fn login_ui(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Połącz z serwerem SSH");
+        ui.add_space(8.0);
+        egui::Grid::new("login").num_columns(2).spacing([8.0, 8.0]).show(ui, |ui| {
+            ui.label("Host:");
+            ui.text_edit_singleline(&mut self.host);
+            ui.end_row();
+            ui.label("Port:");
+            ui.text_edit_singleline(&mut self.port);
+            ui.end_row();
+            ui.label("Użytkownik:");
+            ui.text_edit_singleline(&mut self.user);
+            ui.end_row();
+            ui.label("Hasło:");
+            ui.add(egui::TextEdit::singleline(&mut self.password).password(true));
+            ui.end_row();
+            ui.label("");
+            ui.checkbox(&mut self.remember, "Zapamiętaj dane logowania");
+            ui.end_row();
+        });
+        ui.add_space(8.0);
+        if ui.button("Połącz").clicked() {
+            self.error = None;
+            let (h, p, u) = (self.host.trim().to_string(), self.port.trim().to_string(), self.user.trim().to_string());
+            if self.remember {
+                save_config(&h, &p, &u);
+                save_password(&h, &p, &u, Some(&self.password));
+            } else {
+                save_password(&h, &p, &u, None);
+            }
+            let auth = Auth::Password(self.password.clone());
+            self.send(Command::Connect {
+                host: self.host.trim().into(),
+                port: self.port.trim().parse().unwrap_or(22),
+                user: self.user.trim().into(),
+                auth,
+            });
+        }
+    }
+
+    fn browser_ui(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            if ui.button("⬆").on_hover_text("Folder wyżej").clicked() {
+                self.go(parent(&self.path));
+            }
+            if ui.button("⟳").on_hover_text("Odśwież").clicked() {
+                self.go(self.path.clone());
+            }
+            let w = ui.available_width() - 90.0;
+            let r = ui.add(egui::TextEdit::singleline(&mut self.path_input).desired_width(w));
+            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                self.go(self.path_input.clone());
+            }
+            if ui.button("Rozłącz").clicked() {
+                self.send(Command::Disconnect);
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.add(egui::TextEdit::singleline(&mut self.new_dir).hint_text("nowy folder").desired_width(150.0));
+            if ui.button("Utwórz").clicked() && !self.new_dir.trim().is_empty() {
+                let p = backend::join(&self.path, self.new_dir.trim());
+                self.new_dir.clear();
+                self.send(Command::Mkdir { path: p });
+            }
+            if ui.button("Wyślij pliki…").clicked() {
+                if let Some(files) = rfd::FileDialog::new().pick_files() {
+                    self.send(Command::Upload { files, remote_dir: self.path.clone() });
+                }
+            }
+        });
+        ui.separator();
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            let mut nav = None;
+            let mut dl = None;
+            let mut del = None;
+            for e in &self.entries {
+                ui.horizontal(|ui| {
+                    if e.is_dir {
+                        if ui.selectable_label(false, format!("📁 {}", e.name)).double_clicked() {
+                            nav = Some(backend::join(&self.path, &e.name));
+                        }
+                    } else {
+                        ui.label(format!("📄 {}", e.name));
+                        ui.weak(human(e.size));
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("🗑").on_hover_text("Usuń").clicked() {
+                            del = Some(e.clone());
+                        }
+                        if !e.is_dir && ui.small_button("⬇").on_hover_text("Pobierz").clicked() {
+                            dl = Some(e.clone());
+                        }
+                    });
+                });
+            }
+            if let Some(p) = nav {
+                self.go(p);
+            }
+            if let Some(e) = dl {
+                if let Some(local) = rfd::FileDialog::new().set_file_name(&e.name).save_file() {
+                    self.send(Command::Download { remote: backend::join(&self.path, &e.name), local });
+                }
+            }
+            if let Some(e) = del {
+                self.send(Command::Delete { path: backend::join(&self.path, &e.name), is_dir: e.is_dir });
+            }
+            if self.entries.is_empty() {
+                ui.weak("(pusto) – przeciągnij tutaj pliki, aby je wysłać");
+            }
+        });
+    }
+}
+
+fn config_path() -> Option<std::path::PathBuf> {
+    let dir = std::path::PathBuf::from(std::env::var_os("APPDATA")?).join("ssh-tool");
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir.join("config.txt"))
+}
+
+fn load_config() -> Option<(String, String, String)> {
+    let s = std::fs::read_to_string(config_path()?).ok()?;
+    let mut l = s.lines();
+    Some((l.next()?.into(), l.next()?.into(), l.next()?.into()))
+}
+
+fn save_config(host: &str, port: &str, user: &str) {
+    if let Some(p) = config_path() {
+        let _ = std::fs::write(p, format!("{host}\n{port}\n{user}\n"));
+    }
+}
+
+// Hasło trafia do Menedżera poświadczeń Windows, nie do pliku.
+fn entry(host: &str, port: &str, user: &str) -> Option<keyring::Entry> {
+    keyring::Entry::new("ssh-tool", &format!("{user}@{host}:{port}")).ok()
+}
+
+fn load_password(host: &str, port: &str, user: &str) -> Option<String> {
+    entry(host, port, user)?.get_password().ok()
+}
+
+fn save_password(host: &str, port: &str, user: &str, pw: Option<&str>) {
+    if let Some(e) = entry(host, port, user) {
+        match pw {
+            Some(p) => {
+                let _ = e.set_password(p);
+            }
+            None => {
+                let _ = e.delete_credential();
+            }
+        }
+    }
+}
+
+fn parent(p: &str) -> String {
+    let t = p.trim_end_matches('/');
+    match t.rfind('/') {
+        Some(0) | None => "/".into(),
+        Some(i) => t[..i].into(),
+    }
+}
+
+fn human(n: u64) -> String {
+    let mut v = n as f64;
+    for u in ["B", "KB", "MB", "GB", "TB"] {
+        if v < 1024.0 {
+            return format!("{v:.1} {u}");
+        }
+        v /= 1024.0;
+    }
+    format!("{v:.1} PB")
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.poll();
+        let ctx = ui.ctx().clone();
+
+        // Drag & drop plików z systemu
+        let dropped: Vec<_> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
+        if self.connected && !dropped.is_empty() {
+            self.send(Command::Upload { files: dropped, remote_dir: self.path.clone() });
+        }
+        let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
+
+        egui::Panel::bottom("status").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                if self.busy {
+                    ui.spinner();
+                }
+                ui.label(&self.status);
+                if let Some(e) = self.error.clone() {
+                    ui.colored_label(egui::Color32::LIGHT_RED, e);
+                    if ui.small_button("x").clicked() {
+                        self.error = None;
+                    }
+                }
+            });
+        });
+        egui::CentralPanel::default().show(ui, |ui| {
+            if self.connected {
+                self.browser_ui(ui);
+            } else {
+                self.login_ui(ui);
+            }
+        });
+
+        if hovering && self.connected {
+            let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("drop")));
+            let rect = ctx.content_rect();
+            painter.rect_filled(rect, 0.0, egui::Color32::from_black_alpha(160));
+            painter.text(
+                rect.center(),
+                egui::Align2::CENTER_CENTER,
+                format!("Upuść, aby wysłać do {}", self.path),
+                egui::FontId::proportional(24.0),
+                egui::Color32::WHITE,
+            );
+        }
+    }
+}
+
+fn main() -> eframe::Result {
+    let opts = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_inner_size([760.0, 560.0]).with_drag_and_drop(true),
+        ..Default::default()
+    };
+    eframe::run_native("SSH Tool", opts, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+}

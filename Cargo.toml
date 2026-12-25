@@ -1,0 +1,13 @@
+[package]
+name = "ssh-tool"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+eframe = "0.38.1"
+keyring = "4.2.0"
+rfd = "0.18.0"
+russh = { version = "0.67.1", default-features = false, features = ["ring", "flate2", "cipher-aes-ctr", "cipher-aes-cbc", "cipher-aes-gcm", "hash-sha1", "kex-dh", "kex-ecdh", "key-ecdsa", "key-encryption", "key-rsa"] }
+russh-sftp = "4.0.0"
+tokio = { version = "1.55.0", features = ["rt-multi-thread", "fs", "io-util", "sync"] }
