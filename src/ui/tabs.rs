@@ -62,7 +62,7 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
                                             crate::ui::icon_label_job(
                                                 ui,
                                                 icon,
-                                                ui.visuals().text_color(),
+                                                crate::ui::item_text_color(ui),
                                                 &term.title,
                                             )
                                         }

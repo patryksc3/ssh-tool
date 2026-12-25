@@ -56,7 +56,7 @@ impl App {
                                 let job = crate::ui::filled_icon_label_job(
                                     ui,
                                     egui_phosphor::fill::FILE,
-                                    ui.visuals().text_color(),
+                                    crate::ui::item_text_color(ui),
                                     &e.name,
                                 );
                                 ui.selectable_label(false, job)
@@ -111,7 +111,7 @@ impl App {
                         if ui.button(crate::ui::filled_icon_label_job(
                             ui,
                             egui_phosphor::fill::FILE_PLUS,
-                            ui.visuals().text_color(),
+                            crate::ui::item_text_color(ui),
                             t.new_file,
                         )).clicked() {
                             open_new_file = Some(b.path.clone());

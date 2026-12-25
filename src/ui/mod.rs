@@ -14,6 +14,11 @@ use egui_phosphor::regular as icons;
 
 pub const FOLDER_COLOR: egui::Color32 = egui::Color32::from_rgb(235, 195, 65);
 
+pub fn item_text_color(ui: &egui::Ui) -> egui::Color32 {
+    // Same color egui uses for inactive buttons/labels (brighter than `text_color()`, softer than `strong_text_color()`).
+    ui.visuals().widgets.inactive.text_color()
+}
+
 fn make_icon_label_job(
     ui: &egui::Ui,
     icon: &str,
@@ -22,7 +27,7 @@ fn make_icon_label_job(
     text: &str,
 ) -> egui::text::LayoutJob {
     let text_font = egui::TextStyle::Body.resolve(ui.style());
-    let text_color = ui.visuals().text_color();
+    let text_color = item_text_color(ui);
     let mut job = egui::text::LayoutJob::default();
     job.append(
         icon,
