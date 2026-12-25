@@ -5,6 +5,7 @@ use eframe::egui;
 use crate::app::App;
 
 pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
+    let t = app.t();
     let mut switch_to = None;
     let mut close_idx = None;
     let mut new_shell = false;
@@ -44,7 +45,7 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
                                     }
                                     if ui
                                         .add(egui::Button::new("×").frame(false))
-                                        .on_hover_text("Zamknij zakładkę")
+                                        .on_hover_text(t.close_tab)
                                         .clicked()
                                     {
                                         close_idx = Some(i);
@@ -56,11 +57,11 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
             });
 
         ui.menu_button("+", |ui| {
-            if ui.button(">_ Terminal").clicked() {
+            if ui.button(format!(">_ {}", t.tab_terminal)).clicked() {
                 new_shell = true;
                 ui.close();
             }
-            if ui.button("📁 Przeglądarka plików").clicked() {
+            if ui.button(format!("📁 {}", t.tab_browser)).clicked() {
                 new_browser = true;
                 ui.close();
             }

@@ -30,7 +30,7 @@ impl App {
             None => {
                 // no saved password - ask the user to enter it
                 self.open_form(Some(i));
-                self.error = Some("Brak zapisanego hasła – wpisz je i połącz".into());
+                self.error = Some(self.t().no_saved_password.into());
             }
         }
     }
@@ -60,7 +60,8 @@ impl App {
     }
 
     fn accounts_ui(&mut self, ui: &mut egui::Ui) {
-        ui.heading("Zapisane konta");
+        let t = self.t();
+        ui.heading(t.saved_accounts);
         ui.add_space(8.0);
         let mut connect = None;
         let mut edit = None;
@@ -73,22 +74,22 @@ impl App {
                     connect = Some(i);
                 }
                 r.context_menu(|ui| {
-                    if ui.button("Edytuj").clicked() {
+                    if ui.button(t.edit).clicked() {
                         edit = Some(i);
                         ui.close();
                     }
-                    if ui.button("Usuń").clicked() {
+                    if ui.button(t.delete).clicked() {
                         delete = Some(i);
                         ui.close();
                     }
                 });
             }
             if self.profiles.is_empty() {
-                ui.weak("Brak zapisanych kont.");
+                ui.weak(t.no_saved_accounts);
             }
         });
         ui.add_space(8.0);
-        if ui.button("➕ Nowe dane logowania").clicked() {
+        if ui.button(format!("➕ {}", t.new_credentials)).clicked() {
             self.open_form(None);
         }
         if let Some(i) = connect {
@@ -105,35 +106,36 @@ impl App {
     }
 
     fn form_ui(&mut self, ui: &mut egui::Ui) {
-        ui.heading(if self.edit_idx.is_some() { "Edytuj konto" } else { "Nowe dane logowania" });
+        let t = self.t();
+        ui.heading(if self.edit_idx.is_some() { t.edit_account } else { t.new_credentials });
         ui.add_space(8.0);
         egui::Grid::new("login").num_columns(2).spacing([8.0, 8.0]).show(ui, |ui| {
-            ui.label("Nazwa:");
+            ui.label(t.name);
             ui.text_edit_singleline(&mut self.name);
             ui.end_row();
-            ui.label("Host:");
+            ui.label(t.host);
             ui.text_edit_singleline(&mut self.host);
             ui.end_row();
-            ui.label("Port:");
+            ui.label(t.port);
             ui.text_edit_singleline(&mut self.port);
             ui.end_row();
-            ui.label("Użytkownik:");
+            ui.label(t.user);
             ui.text_edit_singleline(&mut self.user);
             ui.end_row();
-            ui.label("Hasło:");
+            ui.label(t.password);
             ui.add(egui::TextEdit::singleline(&mut self.password).password(true));
             ui.end_row();
             ui.label("");
-            ui.checkbox(&mut self.remember, "Zapisz konto");
+            ui.checkbox(&mut self.remember, t.save_account);
             ui.end_row();
         });
         ui.add_space(8.0);
         ui.horizontal(|ui| {
-            if ui.button("Wstecz").clicked() {
+            if ui.button(t.back).clicked() {
                 self.show_form = false;
                 self.error = None;
             }
-            if ui.button("Połącz").clicked() {
+            if ui.button(t.connect).clicked() {
                 self.submit_form();
             }
         });

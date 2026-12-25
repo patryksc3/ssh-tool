@@ -8,6 +8,7 @@ use crate::util::{human, join, parent};
 
 impl App {
     pub fn browser_ui(&mut self, ui: &mut egui::Ui, tab_idx: usize) {
+        let t = self.t();
         let tab_id = self.tabs[tab_idx].id;
         let mut go_path = None;
         let mut mkdir_path = None;
@@ -20,10 +21,10 @@ impl App {
         if let TabKind::Browser(b) = &mut self.tabs[tab_idx].kind {
             // Toolbar
             ui.horizontal(|ui| {
-                if ui.button("⬆").on_hover_text("Folder wyżej").clicked() {
+                if ui.button("⬆").on_hover_text(t.folder_up).clicked() {
                     go_path = Some(parent(&b.path));
                 }
-                if ui.button("⟳").on_hover_text("Odśwież").clicked() {
+                if ui.button("⟳").on_hover_text(t.refresh).clicked() {
                     go_path = Some(b.path.clone());
                 }
                 let w = ui.available_width() - 8.0;
@@ -35,14 +36,14 @@ impl App {
             ui.horizontal(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut b.new_dir)
-                        .hint_text("nowy folder")
+                        .hint_text(t.new_folder_hint)
                         .desired_width(150.0),
                 );
-                if ui.button("Utwórz").clicked() && !b.new_dir.trim().is_empty() {
+                if ui.button(t.create).clicked() && !b.new_dir.trim().is_empty() {
                     mkdir_path = Some(join(&b.path, b.new_dir.trim()));
                     b.new_dir.clear();
                 }
-                if ui.button("Wyślij pliki…").clicked() {
+                if ui.button(t.upload_files).clicked() {
                     if let Some(files) = rfd::FileDialog::new().pick_files() {
                         upload_files = Some((files, b.path.clone()));
                     }
@@ -65,19 +66,19 @@ impl App {
                                 ui.weak(human(e.size));
                             }
                             r.context_menu(|ui| {
-                                if !e.is_dir && ui.button("Edytuj").clicked() {
+                                if !e.is_dir && ui.button(t.edit).clicked() {
                                     edit_file = Some((e.clone(), join(&b.path, &e.name)));
                                     ui.close();
                                 }
-                                if ui.button("Pobierz").clicked() {
+                                if ui.button(t.download).clicked() {
                                     dl = Some((e.clone(), join(&b.path, &e.name)));
                                     ui.close();
                                 }
-                                if ui.button("Usuń").clicked() {
+                                if ui.button(t.delete).clicked() {
                                     del = Some((e.clone(), b.path.clone()));
                                     ui.close();
                                 }
-                                if ui.button("Właściwości").clicked() {
+                                if ui.button(t.properties).clicked() {
                                     prop = Some((e.clone(), join(&b.path, &e.name)));
                                     ui.close();
                                 }
@@ -85,7 +86,7 @@ impl App {
                         });
                     }
                     if b.entries.is_empty() {
-                        ui.weak("(pusto) – przeciągnij tutaj pliki, aby je wysłać");
+                        ui.weak(t.empty_drop_hint);
                     }
                 });
         }
@@ -114,7 +115,7 @@ impl App {
         if let Some((e, remote)) = dl {
             if e.is_dir {
                 if let Some(dir) = rfd::FileDialog::new()
-                    .set_title("Wybierz folder docelowy")
+                    .set_title(t.choose_dest_folder)
                     .pick_folder()
                 {
                     self.send(Command::Download {
@@ -183,7 +184,7 @@ pub fn drop_overlay(app: &App, ctx: &egui::Context) {
     painter.text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
-        format!("Upuść, aby wysłać do {path}"),
+        format!("{} {path}", app.t().drop_to_upload_prefix),
         egui::FontId::proportional(24.0),
         egui::Color32::WHITE,
     );

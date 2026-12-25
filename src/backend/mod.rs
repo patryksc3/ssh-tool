@@ -16,6 +16,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 use connection::{connect, Handler};
 use terminal::TermCmd;
+use crate::i18n::{tr, Lang};
 
 #[derive(Clone, Debug)]
 pub enum Auth {
@@ -36,6 +37,7 @@ pub enum Command {
     TermInput { tab_id: usize, data: Vec<u8> },
     TermResize { tab_id: usize, cols: u16, rows: u16 },
     TermClose { tab_id: usize },
+    SetLang(Lang),
     Disconnect,
 }
 
@@ -70,11 +72,16 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, tx: Sender<Event>, ctx: efr
     let mut sftp: Option<Arc<SftpSession>> = None;
     let mut session: Option<client::Handle<Handler>> = None;
     let mut terms: HashMap<usize, tokio::sync::mpsc::UnboundedSender<TermCmd>> = HashMap::new();
+    let mut lang = Lang::En;
 
     while let Some(cmd) = rx.recv().await {
+        let t = tr(lang);
         match cmd {
+            Command::SetLang(l) => {
+                lang = l;
+            }
             Command::Connect { host, port, user, auth } => {
-                send(Event::Status(format!("Łączenie z {host}:{port}...")));
+                send(Event::Status(format!("{} {host}:{port}...", t.bk_connecting)));
                 match connect(&host, port, &user, auth).await {
                     Ok((h, s, home)) => {
                         sftp = Some(Arc::new(s));
@@ -83,7 +90,7 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, tx: Sender<Event>, ctx: efr
                         send(Event::Connected { home });
                         send(Event::EditorsDetected(editors));
                     }
-                    Err(e) => send(Event::Error(format!("Połączenie nieudane: {e:#}"))),
+                    Err(e) => send(Event::Error(format!("{}: {e:#}", t.bk_connect_failed))),
                 }
             }
             Command::Disconnect => {
@@ -113,13 +120,13 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, tx: Sender<Event>, ctx: efr
             }
             other => {
                 let Some(s) = sftp.clone() else {
-                    send(Event::Error("Brak połączenia".into()));
+                    send(Event::Error(t.bk_not_connected.into()));
                     continue;
                 };
                 match other {
                     Command::List { tab_id, path } => match fs::list(&s, &path).await {
                         Ok((p, entries)) => send(Event::Listing { tab_id, path: p, entries }),
-                        Err(e) => send(Event::Error(format!("Nie można wczytać {path}: {e:#}"))),
+                        Err(e) => send(Event::Error(format!("{} {path}: {e:#}", t.bk_load_dir_failed))),
                     },
                     Command::Mkdir { path } => match s.create_dir(path).await {
                         Ok(_) => send(Event::Refresh),
@@ -131,7 +138,7 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, tx: Sender<Event>, ctx: efr
                                 Ok(n) => Ok(n),
                                 Err(_) => fs::dir_size(&s, &path).await.map_err(|e| format!("{e:#}")),
                             },
-                            None => Err("Brak połączenia".into()),
+                            None => Err(t.bk_not_connected.into()),
                         };
                         send(Event::Properties { path, size });
                     }
@@ -143,32 +150,32 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, tx: Sender<Event>, ctx: efr
                         };
                         match r {
                             Ok(_) => send(Event::Refresh),
-                            Err(e) => send(Event::Error(format!("Usuwanie: {e:#}"))),
+                            Err(e) => send(Event::Error(format!("{}: {e:#}", t.bk_delete_err))),
                         }
                     }
                     Command::Upload { files, remote_dir } => {
                         send(Event::Busy(true));
                         for f in files {
-                            send(Event::Status(format!("Wysyłanie {}...", f.display())));
+                            send(Event::Status(format!("{} {}...", t.bk_uploading, f.display())));
                             if let Err(e) = fs::upload_path(&s, &f, &remote_dir).await {
-                                send(Event::Error(format!("Upload {}: {e:#}", f.display())));
+                                send(Event::Error(format!("{} {}: {e:#}", t.bk_upload_err, f.display())));
                             }
                         }
                         send(Event::Busy(false));
-                        send(Event::Status("Wysyłanie zakończone".into()));
+                        send(Event::Status(t.bk_upload_done.into()));
                         send(Event::Refresh);
                     }
                     Command::Download { remote, local, is_dir } => {
                         send(Event::Busy(true));
-                        send(Event::Status(format!("Pobieranie {remote}...")));
+                        send(Event::Status(format!("{} {remote}...", t.bk_downloading)));
                         let r = if is_dir {
                             fs::download_dir(&s, &remote, &local).await
                         } else {
                             fs::download(&s, &remote, &local).await
                         };
                         match r {
-                            Ok(_) => send(Event::Status(format!("Zapisano {}", local.display()))),
-                            Err(e) => send(Event::Error(format!("Download: {e:#}"))),
+                            Ok(_) => send(Event::Status(format!("{} {}", t.bk_saved, local.display()))),
+                            Err(e) => send(Event::Error(format!("{}: {e:#}", t.bk_download_err))),
                         }
                         send(Event::Busy(false));
                     }
@@ -186,7 +193,7 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, tx: Sender<Event>, ctx: efr
                                     terms.insert(tab_id, t);
                                 }
                                 Err(e) => {
-                                    send(Event::Error(format!("Nie można uruchomić edytora: {e:#}")));
+                                    send(Event::Error(format!("{}: {e:#}", t.bk_editor_err)));
                                     send(Event::TermClosed { tab_id });
                                 }
                             }
@@ -200,7 +207,7 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, tx: Sender<Event>, ctx: efr
                                     terms.insert(tab_id, t);
                                 }
                                 Err(e) => {
-                                    send(Event::Error(format!("Nie można uruchomić terminala: {e:#}")));
+                                    send(Event::Error(format!("{}: {e:#}", t.bk_terminal_err)));
                                     send(Event::TermClosed { tab_id });
                                 }
                             }
@@ -208,6 +215,7 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, tx: Sender<Event>, ctx: efr
                     }
                     Command::Connect { .. }
                     | Command::Disconnect
+                    | Command::SetLang(_)
                     | Command::TermInput { .. }
                     | Command::TermResize { .. }
                     | Command::TermClose { .. } => unreachable!(),

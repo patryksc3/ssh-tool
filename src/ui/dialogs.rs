@@ -5,7 +5,7 @@ use eframe::egui;
 use crate::app::App;
 use crate::backend::terminal::EDITORS;
 use crate::backend::Command;
-use crate::storage::save_editor;
+use crate::i18n::Lang;
 use crate::util::{human, join};
 
 pub fn show(app: &mut App, ctx: &egui::Context) {
@@ -29,14 +29,15 @@ fn editor_label(name: &str) -> &'static str {
 }
 
 fn availability_text(app: &App, name: &str) -> (&'static str, egui::Color32) {
+    let t = app.t();
     if !app.connected {
-        return ("(połącz, aby sprawdzić)", egui::Color32::GRAY);
+        return (t.connect_to_check, egui::Color32::GRAY);
     }
     match &app.available_editors {
-        None => ("(sprawdzanie...)", egui::Color32::GRAY),
+        None => (t.checking, egui::Color32::GRAY),
         Some(list) => match list.iter().find(|(n, _)| n == name) {
-            Some((_, true)) => ("dostępny", egui::Color32::LIGHT_GREEN),
-            _ => ("niedostępny", egui::Color32::LIGHT_RED),
+            Some((_, true)) => (t.available, egui::Color32::LIGHT_GREEN),
+            _ => (t.unavailable, egui::Color32::LIGHT_RED),
         },
     }
 }
@@ -45,14 +46,15 @@ fn editor_picker(app: &mut App, ctx: &egui::Context) {
     if !app.show_editor_picker {
         return;
     }
+    let t = app.t();
     let mut chosen: Option<String> = None;
     let mut close = false;
 
-    egui::Window::new("Wybierz edytor tekstu")
+    egui::Window::new(t.choose_editor)
         .collapsible(false)
         .resizable(false)
         .show(ctx, |ui| {
-            ui.label("Wybierz edytor uruchamiany na serwerze. Wybór zostanie zapisany (zmiana: ikona ⚙).");
+            ui.label(t.choose_editor_desc);
             ui.add_space(6.0);
             for &name in EDITORS {
                 let (status, color) = availability_text(app, name);
@@ -66,14 +68,14 @@ fn editor_picker(app: &mut App, ctx: &egui::Context) {
                 });
             }
             ui.add_space(6.0);
-            if ui.button("Anuluj").clicked() {
+            if ui.button(t.cancel).clicked() {
                 close = true;
             }
         });
 
     if let Some(ed) = chosen {
         app.editor = Some(ed.clone());
-        save_editor(Some(&ed));
+        app.persist_settings();
         app.show_editor_picker = false;
         if let Some(path) = app.pending_edit.take() {
             app.open_editor_tab(path, ed);
@@ -88,44 +90,79 @@ fn settings(app: &mut App, ctx: &egui::Context) {
     if !app.show_settings {
         return;
     }
+    let t = app.t();
     let mut open = true;
-    let mut selected = app.editor.clone();
-    let mut changed = false;
+    let mut selected_editor = app.editor.clone();
+    let mut selected_lang = app.lang;
+    let mut editor_changed = false;
+    let mut lang_changed = false;
 
-    egui::Window::new("Ustawienia")
+    egui::Window::new(t.settings)
         .open(&mut open)
         .collapsible(false)
         .resizable(false)
         .show(ctx, |ui| {
-            ui.heading("Edytor tekstu na serwerze");
+            ui.heading(t.settings_language);
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if ui.radio_value(&mut selected_lang, Lang::En, "English").changed() {
+                    lang_changed = true;
+                }
+                if ui.radio_value(&mut selected_lang, Lang::Pl, "Polski").changed() {
+                    lang_changed = true;
+                }
+            });
+
+            ui.add_space(8.0);
+            ui.separator();
+            ui.add_space(4.0);
+
+            ui.heading(t.settings_editor);
             ui.add_space(4.0);
             for &name in EDITORS {
                 let (status, color) = availability_text(app, name);
                 ui.horizontal(|ui| {
                     let label = editor_label(name);
                     let display = if label.is_empty() { name } else { label };
-                    if ui.radio_value(&mut selected, Some(name.to_string()), display).changed() {
-                        changed = true;
+                    if ui
+                        .radio_value(&mut selected_editor, Some(name.to_string()), display)
+                        .changed()
+                    {
+                        editor_changed = true;
                     }
                     ui.colored_label(color, status);
                 });
             }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                if ui.button("Pytaj przy następnej edycji").clicked() {
-                    selected = None;
-                    changed = true;
+                if ui.button(t.ask_next_edit).clicked() {
+                    selected_editor = None;
+                    editor_changed = true;
                 }
-                if app.connected && ui.button("Sprawdź ponownie").clicked() {
+                if app.connected && ui.button(t.recheck).clicked() {
                     app.available_editors = None;
                     app.send(Command::DetectEditors);
                 }
             });
         });
 
-    if changed {
-        app.editor = selected.clone();
-        save_editor(selected.as_deref());
+    if lang_changed {
+        app.lang = selected_lang;
+        app.send(Command::SetLang(selected_lang));
+        if app.status == crate::i18n::tr(Lang::En).disconnected
+            || app.status == crate::i18n::tr(Lang::Pl).disconnected
+        {
+            app.status = app.t().disconnected.into();
+        } else if app.status == crate::i18n::tr(Lang::En).connected
+            || app.status == crate::i18n::tr(Lang::Pl).connected
+        {
+            app.status = app.t().connected.into();
+        }
+        app.persist_settings();
+    }
+    if editor_changed {
+        app.editor = selected_editor;
+        app.persist_settings();
     }
     if !open {
         app.show_settings = false;
@@ -134,29 +171,40 @@ fn settings(app: &mut App, ctx: &egui::Context) {
 
 fn properties(app: &mut App, ctx: &egui::Context) {
     let Some(p) = &app.props else { return };
+    let t = app.t();
     let mut close = false;
-    egui::Window::new("Właściwości").collapsible(false).resizable(false).show(ctx, |ui| {
-        ui.label(format!("Nazwa: {}", p.name));
-        ui.label(format!("Typ: {}", if p.is_dir { "folder" } else { "plik" }));
-        ui.label(format!("Ścieżka: {}", p.path));
-        match &p.size {
-            None => {
-                ui.horizontal(|ui| {
-                    ui.spinner();
-                    ui.label("Obliczanie rozmiaru...");
-                });
+    egui::Window::new(t.properties)
+        .collapsible(false)
+        .resizable(false)
+        .show(ctx, |ui| {
+            ui.label(format!("{}: {}", t.prop_name, p.name));
+            ui.label(format!(
+                "{}: {}",
+                t.prop_type,
+                if p.is_dir { t.prop_folder } else { t.prop_file }
+            ));
+            ui.label(format!("{}: {}", t.prop_path, p.path));
+            match &p.size {
+                None => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(t.prop_calculating);
+                    });
+                }
+                Some(Ok(n)) => {
+                    ui.label(format!("{}: {} ({} B)", t.prop_size, human(*n), n));
+                }
+                Some(Err(e)) => {
+                    ui.colored_label(
+                        egui::Color32::LIGHT_RED,
+                        format!("{} ({e})", t.prop_size_err),
+                    );
+                }
             }
-            Some(Ok(n)) => {
-                ui.label(format!("Rozmiar: {} ({} B)", human(*n), n));
+            if ui.button(t.close).clicked() {
+                close = true;
             }
-            Some(Err(e)) => {
-                ui.colored_label(egui::Color32::LIGHT_RED, format!("Rozmiar: błąd ({e})"));
-            }
-        }
-        if ui.button("Zamknij").clicked() {
-            close = true;
-        }
-    });
+        });
     if close {
         app.props = None;
     }
@@ -164,26 +212,34 @@ fn properties(app: &mut App, ctx: &egui::Context) {
 
 fn confirm_delete(app: &mut App, ctx: &egui::Context) {
     let Some(e) = app.confirm_del.clone() else { return };
+    let t = app.t();
     let mut decision = None;
-    egui::Window::new("Potwierdź usunięcie").collapsible(false).resizable(false).show(ctx, |ui| {
-        if e.is_dir {
-            ui.label(format!("Usunąć folder \"{}\" wraz z całą zawartością?", e.name));
-        } else {
-            ui.label(format!("Usunąć plik \"{}\"?", e.name));
-        }
-        ui.horizontal(|ui| {
-            if ui.button("Usuń").clicked() {
-                decision = Some(true);
-            }
-            if ui.button("Anuluj").clicked() {
-                decision = Some(false);
-            }
+    egui::Window::new(t.confirm_delete)
+        .collapsible(false)
+        .resizable(false)
+        .show(ctx, |ui| {
+            let msg = if e.is_dir {
+                t.delete_folder_q.replace("{name}", &e.name)
+            } else {
+                t.delete_file_q.replace("{name}", &e.name)
+            };
+            ui.label(msg);
+            ui.horizontal(|ui| {
+                if ui.button(t.delete).clicked() {
+                    decision = Some(true);
+                }
+                if ui.button(t.cancel).clicked() {
+                    decision = Some(false);
+                }
+            });
         });
-    });
     if let Some(yes) = decision {
         if yes {
             let dir = app.active_browser_path().unwrap_or_else(|| app.home.clone());
-            app.send(Command::Delete { path: join(&dir, &e.name), is_dir: e.is_dir });
+            app.send(Command::Delete {
+                path: join(&dir, &e.name),
+                is_dir: e.is_dir,
+            });
         }
         app.confirm_del = None;
     }

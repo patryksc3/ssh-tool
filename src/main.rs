@@ -1,5 +1,6 @@
 mod app;
 mod backend;
+mod i18n;
 mod storage;
 mod ui;
 mod util;

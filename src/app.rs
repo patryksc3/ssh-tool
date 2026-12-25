@@ -6,7 +6,8 @@ use eframe::egui;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 
 use crate::backend::{self, Command, Entry, Event};
-use crate::storage::{load_editor, load_profiles, Profile};
+use crate::i18n::{tr, Lang, Texts};
+use crate::storage::{load_profiles, load_settings, save_settings, Profile, Settings};
 use crate::ui;
 use crate::ui::terminal::{TerminalView, DEFAULT_COLS, DEFAULT_ROWS};
 
@@ -93,7 +94,8 @@ pub struct App {
     pub active_tab: usize,
     next_tab_id: usize,
 
-    // editor settings
+    // settings & editors
+    pub lang: Lang,
     pub editor: Option<String>,
     pub available_editors: Option<Vec<(String, bool)>>,
     pub pending_edit: Option<String>,
@@ -122,6 +124,9 @@ impl App {
                 .unwrap()
                 .block_on(backend::run(cmd_rx, ev_tx, ctx));
         });
+        let settings = load_settings();
+        let initial_status = tr(settings.lang).disconnected.to_string();
+        let _ = tx.send(Command::SetLang(settings.lang));
         Self {
             tx,
             rx,
@@ -139,17 +144,29 @@ impl App {
             tabs: vec![],
             active_tab: 0,
             next_tab_id: 1,
-            editor: load_editor(),
+            lang: settings.lang,
+            editor: settings.editor,
             available_editors: None,
             pending_edit: None,
             show_editor_picker: false,
             show_settings: false,
             props: None,
             confirm_del: None,
-            status: "Rozłączono".into(),
+            status: initial_status,
             error: None,
             busy: false,
         }
+    }
+
+    pub fn t(&self) -> &'static Texts {
+        tr(self.lang)
+    }
+
+    pub fn persist_settings(&self) {
+        save_settings(&Settings {
+            editor: self.editor.clone(),
+            lang: self.lang,
+        });
     }
 
     pub fn send(&self, c: Command) {
@@ -258,7 +275,7 @@ impl App {
                     self.home = home.clone();
                     self.tabs.clear();
                     self.active_tab = 0;
-                    self.status = "Połączono".into();
+                    self.status = self.t().connected.into();
                     self.open_browser_tab(home);
                 }
                 Event::Listing { tab_id, path, entries } => {
@@ -312,7 +329,7 @@ impl App {
                     self.available_editors = None;
                     self.tabs.clear();
                     self.active_tab = 0;
-                    self.status = "Rozłączono".into();
+                    self.status = self.t().disconnected.into();
                 }
             }
         }
@@ -336,8 +353,9 @@ impl eframe::App for App {
                 return;
             }
             if self.tabs.is_empty() {
+                let msg = self.t().no_tabs_hint;
                 ui.centered_and_justified(|ui| {
-                    ui.weak("Brak otwartych zakładek — kliknij „+” u góry, aby otworzyć terminal lub przeglądarkę plików.");
+                    ui.weak(msg);
                 });
                 return;
             }

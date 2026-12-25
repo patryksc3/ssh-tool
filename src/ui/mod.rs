@@ -24,13 +24,14 @@ pub fn status_bar(app: &mut App, ui: &mut egui::Ui) {
             }
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui.small_button("⚙").on_hover_text("Ustawienia").clicked() {
+            let t = app.t();
+            if ui.small_button("⚙").on_hover_text(t.settings).clicked() {
                 app.show_settings = !app.show_settings;
                 if app.show_settings && app.connected {
                     app.send(Command::DetectEditors);
                 }
             }
-            if app.connected && ui.small_button("Rozłącz").clicked() {
+            if app.connected && ui.small_button(t.disconnect).clicked() {
                 app.send(Command::Disconnect);
             }
         });

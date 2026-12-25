@@ -59,21 +59,46 @@ fn settings_path() -> Option<PathBuf> {
     Some(dir.join("settings.txt"))
 }
 
-pub fn load_editor() -> Option<String> {
-    let s = std::fs::read_to_string(settings_path()?).ok()?;
-    s.lines()
-        .find_map(|l| l.strip_prefix("editor="))
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .map(String::from)
+pub struct Settings {
+    pub editor: Option<String>,
+    pub lang: crate::i18n::Lang,
 }
 
-pub fn save_editor(editor: Option<&str>) {
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            editor: None,
+            lang: crate::i18n::Lang::En,
+        }
+    }
+}
+
+pub fn load_settings() -> Settings {
+    let mut out = Settings::default();
+    let Some(s) = settings_path().and_then(|p| std::fs::read_to_string(p).ok()) else {
+        return out;
+    };
+    for line in s.lines() {
+        if let Some(v) = line.strip_prefix("editor=") {
+            let v = v.trim();
+            if !v.is_empty() {
+                out.editor = Some(v.to_string());
+            }
+        } else if let Some(v) = line.strip_prefix("lang=") {
+            if let Some(l) = crate::i18n::Lang::from_code(v) {
+                out.lang = l;
+            }
+        }
+    }
+    out
+}
+
+pub fn save_settings(settings: &Settings) {
     if let Some(p) = settings_path() {
-        let content = match editor {
-            Some(ed) => format!("editor={ed}\n"),
-            None => String::new(),
-        };
+        let mut content = format!("lang={}\n", settings.lang.code());
+        if let Some(ed) = &settings.editor {
+            content.push_str(&format!("editor={ed}\n"));
+        }
         let _ = std::fs::write(p, content);
     }
 }
