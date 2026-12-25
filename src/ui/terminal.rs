@@ -160,7 +160,7 @@ pub fn show_active(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, tab_id
     let capture_input = !app.has_modal();
     let (input, resize) = match &mut app.tabs[tab_idx].kind {
         TabKind::Terminal(term) => term.show_inline(ui, ctx, capture_input),
-        TabKind::Browser(_) => return,
+        TabKind::Browser(_) | TabKind::Utilities(_) => return,
     };
     if let Some((cols, rows)) = resize {
         app.send(Command::TermResize { tab_id, cols, rows });

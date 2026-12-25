@@ -5,6 +5,7 @@ pub mod dialogs;
 pub mod login;
 pub mod tabs;
 pub mod terminal;
+pub mod utilities;
 
 use eframe::egui;
 

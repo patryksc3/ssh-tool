@@ -4,6 +4,7 @@
 mod connection;
 mod fs;
 pub mod terminal;
+pub mod utilities;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -33,6 +34,7 @@ pub enum Command {
     CreateFile { path: String },
     Delete { path: String, is_dir: bool },
     DetectEditors,
+    ListDocker { tab_id: usize },
     OpenEditor { tab_id: usize, path: String, editor: String, cols: u16, rows: u16 },
     OpenShell { tab_id: usize, cols: u16, rows: u16, cwd: Option<String> },
     TermInput { tab_id: usize, data: Vec<u8> },
@@ -60,6 +62,7 @@ pub enum Event {
     Refresh,
     Properties { path: String, size: Result<u64, String> },
     EditorsDetected(Vec<(String, bool)>),
+    DockerContainers { tab_id: usize, result: Result<Vec<utilities::DockerContainer>, String> },
     TermOutput { tab_id: usize, data: Vec<u8> },
     TermClosed { tab_id: usize },
     Disconnected,
@@ -197,6 +200,13 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, tx: Sender<Event>, ctx: efr
                             let editors = terminal::detect_editors(h).await;
                             send(Event::EditorsDetected(editors));
                         }
+                    }
+                    Command::ListDocker { tab_id } => {
+                        let result = match &session {
+                            Some(h) => utilities::list_docker_containers(h).await,
+                            None => Err(t.bk_not_connected.into()),
+                        };
+                        send(Event::DockerContainers { tab_id, result });
                     }
                     Command::OpenEditor { tab_id, path, editor, cols, rows } => {
                         if let Some(h) = &session {

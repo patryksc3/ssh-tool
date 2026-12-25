@@ -5,6 +5,7 @@ use std::sync::mpsc::{channel, Receiver};
 use eframe::egui;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 
+use crate::backend::utilities::DockerContainer;
 use crate::backend::{self, Command, Entry, Event};
 use crate::i18n::{tr, Lang, Texts};
 use crate::storage::{load_profiles, load_settings, save_settings, Profile, Settings};
@@ -36,9 +37,31 @@ impl BrowserState {
     }
 }
 
+pub enum UtilityTool {
+    Menu,
+    Docker,
+}
+
+pub struct UtilitiesState {
+    pub tool: UtilityTool,
+    pub docker: Option<Result<Vec<DockerContainer>, String>>,
+    pub docker_show_stopped: bool,
+}
+
+impl UtilitiesState {
+    pub fn new() -> Self {
+        Self {
+            tool: UtilityTool::Menu,
+            docker: None,
+            docker_show_stopped: false,
+        }
+    }
+}
+
 pub enum TabKind {
     Browser(BrowserState),
     Terminal(TerminalView),
+    Utilities(UtilitiesState),
 }
 
 pub struct Tab {
@@ -217,6 +240,15 @@ impl App {
         });
     }
 
+    pub fn open_utilities_tab(&mut self) {
+        let id = self.alloc_tab_id();
+        self.tabs.push(Tab {
+            id,
+            kind: TabKind::Utilities(UtilitiesState::new()),
+        });
+        self.active_tab = self.tabs.len() - 1;
+    }
+
     pub fn close_tab(&mut self, idx: usize) {
         if idx >= self.tabs.len() {
             return;
@@ -254,7 +286,7 @@ impl App {
         let tab = self.tabs.get(self.active_tab)?;
         match &tab.kind {
             TabKind::Browser(b) => Some(b.path.clone()),
-            TabKind::Terminal(_) => None,
+            TabKind::Terminal(_) | TabKind::Utilities(_) => None,
         }
     }
 
@@ -291,6 +323,13 @@ impl App {
                 }
                 Event::EditorsDetected(list) => {
                     self.available_editors = Some(list);
+                }
+                Event::DockerContainers { tab_id, result } => {
+                    if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
+                        if let TabKind::Utilities(u) = &mut tab.kind {
+                            u.docker = Some(result);
+                        }
+                    }
                 }
                 Event::TermOutput { tab_id, data } => {
                     if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
@@ -354,11 +393,10 @@ impl eframe::App for App {
                 return;
             }
             let active = self.active_tab.min(self.tabs.len() - 1);
-            let is_browser = matches!(self.tabs[active].kind, TabKind::Browser(_));
-            if is_browser {
-                self.browser_ui(ui, active);
-            } else {
-                ui::terminal::show_active(self, ui, &ctx, active);
+            match &self.tabs[active].kind {
+                TabKind::Browser(_) => self.browser_ui(ui, active),
+                TabKind::Terminal(_) => ui::terminal::show_active(self, ui, &ctx, active),
+                TabKind::Utilities(_) => self.utilities_ui(ui, active),
             }
         });
 

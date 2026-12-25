@@ -11,6 +11,7 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
     let mut close_idx = None;
     let mut new_shell = false;
     let mut new_browser = false;
+    let mut new_utilities = false;
 
     ui.horizontal(|ui| {
         egui::ScrollArea::horizontal()
@@ -66,6 +67,14 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
                                                 &term.title,
                                             )
                                         }
+                                        crate::app::TabKind::Utilities(_) => {
+                                            crate::ui::icon_label_job(
+                                                ui,
+                                                icons::WRENCH,
+                                                crate::ui::item_text_color(ui),
+                                                t.tab_utilities,
+                                            )
+                                        }
                                     };
                                     if ui
                                         .add(egui::Button::new(label).frame(false))
@@ -101,6 +110,13 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
                 new_browser = true;
                 ui.close();
             }
+            if ui
+                .button(format!("{} {}", icons::WRENCH, t.tab_utilities))
+                .clicked()
+            {
+                new_utilities = true;
+                ui.close();
+            }
         });
     });
 
@@ -116,5 +132,8 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
     if new_browser {
         let start = app.active_browser_path().unwrap_or_else(|| app.home.clone());
         app.open_browser_tab(start);
+    }
+    if new_utilities {
+        app.open_utilities_tab();
     }
 }
