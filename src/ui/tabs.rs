@@ -3,6 +3,7 @@
 use eframe::egui;
 
 use crate::app::App;
+use egui_phosphor::regular as icons;
 
 pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
     let t = app.t();
@@ -36,7 +37,36 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 4.0;
-                                    let label = tab.label();
+                                    let label = match &tab.kind {
+                                        crate::app::TabKind::Browser(b) => {
+                                            let name = b
+                                                .path
+                                                .trim_end_matches('/')
+                                                .rsplit('/')
+                                                .next()
+                                                .filter(|s| !s.is_empty())
+                                                .unwrap_or("/");
+                                            crate::ui::filled_icon_label_job(
+                                                ui,
+                                                egui_phosphor::fill::FOLDER,
+                                                crate::ui::FOLDER_COLOR,
+                                                name,
+                                            )
+                                        }
+                                        crate::app::TabKind::Terminal(term) => {
+                                            let icon = if term.is_editor {
+                                                icons::NOTE_PENCIL
+                                            } else {
+                                                icons::TERMINAL
+                                            };
+                                            crate::ui::icon_label_job(
+                                                ui,
+                                                icon,
+                                                ui.visuals().text_color(),
+                                                &term.title,
+                                            )
+                                        }
+                                    };
                                     if ui
                                         .add(egui::Button::new(label).frame(false))
                                         .clicked()
@@ -44,7 +74,7 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
                                         switch_to = Some(i);
                                     }
                                     if ui
-                                        .add(egui::Button::new("×").frame(false))
+                                        .add(egui::Button::new(icons::X).frame(false))
                                         .on_hover_text(t.close_tab)
                                         .clicked()
                                     {
@@ -56,12 +86,18 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
                 });
             });
 
-        ui.menu_button("+", |ui| {
-            if ui.button(format!(">_ {}", t.tab_terminal)).clicked() {
+        ui.menu_button(icons::PLUS, |ui| {
+            if ui.button(format!("{} {}", icons::TERMINAL, t.tab_terminal)).clicked() {
                 new_shell = true;
                 ui.close();
             }
-            if ui.button(format!("📁 {}", t.tab_browser)).clicked() {
+            let browser_job = crate::ui::filled_icon_label_job(
+                ui,
+                egui_phosphor::fill::FOLDER,
+                crate::ui::FOLDER_COLOR,
+                t.tab_browser,
+            );
+            if ui.button(browser_job).clicked() {
                 new_browser = true;
                 ui.close();
             }

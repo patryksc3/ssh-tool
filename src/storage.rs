@@ -1,4 +1,4 @@
-//! Persistent data: account list (file in %APPDATA%) and passwords (OS credential store).
+//! Persistent data: account list, settings (OS config dir) and passwords (OS credential store).
 
 use std::path::PathBuf;
 
@@ -10,10 +10,23 @@ pub struct Profile {
     pub user: String,
 }
 
-fn profiles_path() -> Option<PathBuf> {
-    let dir = PathBuf::from(std::env::var_os("APPDATA")?).join("ssh-tool");
+fn config_dir() -> Option<PathBuf> {
+    let base = if cfg!(windows) {
+        std::env::var_os("APPDATA").map(PathBuf::from)?
+    } else if cfg!(target_os = "macos") {
+        PathBuf::from(std::env::var_os("HOME")?).join("Library/Application Support")
+    } else {
+        std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?
+    };
+    let dir = base.join("ssh-tool");
     std::fs::create_dir_all(&dir).ok()?;
-    Some(dir.join("profiles.txt"))
+    Some(dir)
+}
+
+fn profiles_path() -> Option<PathBuf> {
+    Some(config_dir()?.join("profiles.txt"))
 }
 
 // Format: name<TAB>host<TAB>port<TAB>user, one line per account.
@@ -54,9 +67,7 @@ pub fn save_profiles(list: &[Profile]) {
 }
 
 fn settings_path() -> Option<PathBuf> {
-    let dir = PathBuf::from(std::env::var_os("APPDATA")?).join("ssh-tool");
-    std::fs::create_dir_all(&dir).ok()?;
-    Some(dir.join("settings.txt"))
+    Some(config_dir()?.join("settings.txt"))
 }
 
 pub struct Settings {
@@ -103,7 +114,7 @@ pub fn save_settings(settings: &Settings) {
     }
 }
 
-// Passwords go to the Windows Credential Manager, never to a plain file.
+// Passwords go to the OS credential store (Windows Credential Manager / macOS Keychain / Secret Service).
 fn entry(host: &str, port: &str, user: &str) -> Option<keyring::Entry> {
     keyring::Entry::new("ssh-tool", &format!("{user}@{host}:{port}")).ok()
 }

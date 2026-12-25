@@ -173,7 +173,7 @@ const EN: Texts = Texts {
     delete_file_q: "Delete file \"{name}\"?",
 
     choose_editor: "Choose text editor",
-    choose_editor_desc: "Choose the editor to run on the server. Your choice will be saved (change via ⚙).",
+    choose_editor_desc: "Choose the editor to run on the server. Your choice will be saved (change in Settings).",
     connect_to_check: "(connect to check)",
     checking: "(checking...)",
     available: "available",
@@ -256,7 +256,7 @@ const PL: Texts = Texts {
     delete_file_q: "Usunąć plik \"{name}\"?",
 
     choose_editor: "Wybierz edytor tekstu",
-    choose_editor_desc: "Wybierz edytor uruchamiany na serwerze. Wybór zostanie zapisany (zmiana: ikona ⚙).",
+    choose_editor_desc: "Wybierz edytor uruchamiany na serwerze. Wybór zostanie zapisany (zmiana w Ustawieniach).",
     connect_to_check: "(połącz, aby sprawdzić)",
     checking: "(sprawdzanie...)",
     available: "dostępny",

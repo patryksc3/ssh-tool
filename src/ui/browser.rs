@@ -5,6 +5,7 @@ use eframe::egui;
 use crate::app::{App, Props, TabKind};
 use crate::backend::Command;
 use crate::util::{human, join, parent};
+use egui_phosphor::regular as icons;
 
 impl App {
     pub fn browser_ui(&mut self, ui: &mut egui::Ui, tab_idx: usize) {
@@ -23,10 +24,10 @@ impl App {
         if let TabKind::Browser(b) = &mut self.tabs[tab_idx].kind {
             // Navigation toolbar
             ui.horizontal(|ui| {
-                if ui.button("⬆").on_hover_text(t.folder_up).clicked() {
+                if ui.button(icons::ARROW_UP).on_hover_text(t.folder_up).clicked() {
                     go_path = Some(parent(&b.path));
                 }
-                if ui.button("⟳").on_hover_text(t.refresh).clicked() {
+                if ui.button(icons::ARROW_CLOCKWISE).on_hover_text(t.refresh).clicked() {
                     go_path = Some(b.path.clone());
                 }
                 let w = ui.available_width() - 8.0;
@@ -43,8 +44,23 @@ impl App {
                 .show(ui, |ui| {
                     for e in &b.entries {
                         ui.horizontal(|ui| {
-                            let icon = if e.is_dir { "📁" } else { "📄" };
-                            let r = ui.selectable_label(false, format!("{icon} {}", e.name));
+                            let r = if e.is_dir {
+                                let job = crate::ui::filled_icon_label_job(
+                                    ui,
+                                    egui_phosphor::fill::FOLDER,
+                                    crate::ui::FOLDER_COLOR,
+                                    &e.name,
+                                );
+                                ui.selectable_label(false, job)
+                            } else {
+                                let job = crate::ui::filled_icon_label_job(
+                                    ui,
+                                    egui_phosphor::fill::FILE,
+                                    ui.visuals().text_color(),
+                                    &e.name,
+                                );
+                                ui.selectable_label(false, job)
+                            };
                             if r.double_clicked() {
                                 if e.is_dir {
                                     go_path = Some(join(&b.path, &e.name));
@@ -56,19 +72,19 @@ impl App {
                                 ui.weak(human(e.size));
                             }
                             r.context_menu(|ui| {
-                                if !e.is_dir && ui.button(t.edit).clicked() {
+                                if !e.is_dir && ui.button(format!("{} {}", icons::PENCIL_SIMPLE, t.edit)).clicked() {
                                     edit_file = Some(join(&b.path, &e.name));
                                     ui.close();
                                 }
-                                if ui.button(t.download).clicked() {
+                                if ui.button(format!("{} {}", icons::DOWNLOAD_SIMPLE, t.download)).clicked() {
                                     dl = Some((e.clone(), join(&b.path, &e.name)));
                                     ui.close();
                                 }
-                                if ui.button(t.delete).clicked() {
+                                if ui.button(format!("{} {}", icons::TRASH, t.delete)).clicked() {
                                     del = Some(e.clone());
                                     ui.close();
                                 }
-                                if ui.button(t.properties).clicked() {
+                                if ui.button(format!("{} {}", icons::INFO, t.properties)).clicked() {
                                     prop = Some((e.clone(), join(&b.path, &e.name)));
                                     ui.close();
                                 }
@@ -92,21 +108,32 @@ impl App {
                         egui::Sense::click(),
                     );
                     empty_resp.context_menu(|ui| {
-                        if ui.button(format!("📄 {}", t.new_file)).clicked() {
+                        if ui.button(crate::ui::filled_icon_label_job(
+                            ui,
+                            egui_phosphor::fill::FILE_PLUS,
+                            ui.visuals().text_color(),
+                            t.new_file,
+                        )).clicked() {
                             open_new_file = Some(b.path.clone());
                             ui.close();
                         }
-                        if ui.button(format!("📁 {}", t.new_folder)).clicked() {
+                        let new_folder_job = crate::ui::filled_icon_label_job(
+                            ui,
+                            egui_phosphor::fill::FOLDER_PLUS,
+                            crate::ui::FOLDER_COLOR,
+                            t.new_folder,
+                        );
+                        if ui.button(new_folder_job).clicked() {
                             open_new_folder = Some(b.path.clone());
                             ui.close();
                         }
-                        if ui.button(format!("⬆ {}", t.upload_files)).clicked() {
+                        if ui.button(format!("{} {}", icons::UPLOAD_SIMPLE, t.upload_files)).clicked() {
                             if let Some(files) = rfd::FileDialog::new().pick_files() {
                                 upload_files = Some((files, b.path.clone()));
                             }
                             ui.close();
                         }
-                        if ui.button(format!(">_ {}", t.open_terminal_here)).clicked() {
+                        if ui.button(format!("{} {}", icons::TERMINAL_WINDOW, t.open_terminal_here)).clicked() {
                             open_term_cwd = Some(b.path.clone());
                             ui.close();
                         }

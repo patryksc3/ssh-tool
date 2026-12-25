@@ -5,6 +5,7 @@ use eframe::egui;
 use crate::app::App;
 use crate::backend::{Auth, Command};
 use crate::storage::{load_password, save_password, save_profiles, Profile};
+use egui_phosphor::regular as icons;
 
 impl App {
     pub fn login_ui(&mut self, ui: &mut egui::Ui) {
@@ -89,7 +90,7 @@ impl App {
             }
         });
         ui.add_space(8.0);
-        if ui.button(format!("➕ {}", t.new_credentials)).clicked() {
+        if ui.button(format!("{} {}", icons::PLUS, t.new_credentials)).clicked() {
             self.open_form(None);
         }
         if let Some(i) = connect {

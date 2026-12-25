@@ -46,30 +46,6 @@ pub struct Tab {
     pub kind: TabKind,
 }
 
-impl Tab {
-    pub fn label(&self) -> String {
-        match &self.kind {
-            TabKind::Browser(b) => {
-                let name = b
-                    .path
-                    .trim_end_matches('/')
-                    .rsplit('/')
-                    .next()
-                    .filter(|s| !s.is_empty())
-                    .unwrap_or("/");
-                format!("📁 {name}")
-            }
-            TabKind::Terminal(t) => {
-                if t.is_editor {
-                    format!("📝 {}", t.title)
-                } else {
-                    format!(">_ {}", t.title)
-                }
-            }
-        }
-    }
-}
-
 pub struct App {
     tx: UnboundedSender<Command>,
     rx: Receiver<Event>,
@@ -116,6 +92,15 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let mut fonts = egui::FontDefinitions::default();
+        egui_phosphor::add_to_fonts(&mut fonts, egui_phosphor::Variant::Regular);
+        egui_phosphor::add_font_bytes_as_family(
+            &mut fonts,
+            "phosphor-fill",
+            egui_phosphor::Variant::Fill.font_bytes(),
+        );
+        cc.egui_ctx.set_fonts(fonts);
+
         let (tx, cmd_rx) = unbounded_channel();
         let (ev_tx, rx) = channel();
         let ctx = cc.egui_ctx.clone();
