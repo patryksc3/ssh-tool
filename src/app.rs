@@ -1,11 +1,12 @@
 //! Application state, tabs, backend event handling and the main GUI loop.
 
 use std::sync::mpsc::{channel, Receiver};
+use std::time::Instant;
 
 use eframe::egui;
 use tokio::sync::mpsc::{unbounded_channel, UnboundedSender};
 
-use crate::backend::utilities::DockerContainer;
+use crate::backend::utilities::{DockerContainer, SystemStats};
 use crate::backend::{self, Command, Entry, Event};
 use crate::i18n::{tr, Lang, Texts};
 use crate::storage::{load_profiles, load_settings, save_settings, Profile, Settings};
@@ -40,12 +41,24 @@ impl BrowserState {
 pub enum UtilityTool {
     Menu,
     Docker,
+    SystemMonitor,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ProcSort {
+    Cpu,
+    Mem,
 }
 
 pub struct UtilitiesState {
     pub tool: UtilityTool,
     pub docker: Option<Result<Vec<DockerContainer>, String>>,
     pub docker_show_stopped: bool,
+    pub stats: Option<Result<SystemStats, String>>,
+    pub stats_loading: bool,
+    pub stats_auto_refresh: bool,
+    pub stats_last_refresh: Option<Instant>,
+    pub proc_sort: ProcSort,
 }
 
 impl UtilitiesState {
@@ -54,6 +67,11 @@ impl UtilitiesState {
             tool: UtilityTool::Menu,
             docker: None,
             docker_show_stopped: false,
+            stats: None,
+            stats_loading: false,
+            stats_auto_refresh: true,
+            stats_last_refresh: None,
+            proc_sort: ProcSort::Cpu,
         }
     }
 }
@@ -328,6 +346,15 @@ impl App {
                     if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
                         if let TabKind::Utilities(u) = &mut tab.kind {
                             u.docker = Some(result);
+                        }
+                    }
+                }
+                Event::SystemStats { tab_id, result } => {
+                    if let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) {
+                        if let TabKind::Utilities(u) = &mut tab.kind {
+                            u.stats = Some(result);
+                            u.stats_loading = false;
+                            u.stats_last_refresh = Some(Instant::now());
                         }
                     }
                 }
