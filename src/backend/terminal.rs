@@ -60,17 +60,28 @@ pub async fn spawn_editor(
 }
 
 /// Spawns a PTY SSH channel running the remote user's default login shell.
+/// If `cwd` is provided, changes into that directory before exec-ing the shell.
 pub async fn spawn_shell(
     h: &client::Handle<Handler>,
     tab_id: usize,
     cols: u16,
     rows: u16,
+    cwd: Option<String>,
     send: impl Fn(Event) + Send + 'static,
 ) -> anyhow::Result<UnboundedSender<TermCmd>> {
     let ch = h.channel_open_session().await?;
     ch.request_pty(false, "xterm-256color", cols as u32, rows as u32, 0, 0, &[])
         .await?;
-    ch.request_shell(false).await?;
+    match cwd {
+        Some(dir) => {
+            let escaped = dir.replace('\'', "'\\''");
+            let cmd = format!("cd -- '{escaped}' && exec \"${{SHELL:-/bin/sh}}\" -l");
+            ch.exec(true, cmd).await?;
+        }
+        None => {
+            ch.request_shell(false).await?;
+        }
+    }
     Ok(pump_channel(ch, tab_id, send))
 }
 

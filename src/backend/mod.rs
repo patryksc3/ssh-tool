@@ -30,10 +30,11 @@ pub enum Command {
     Download { remote: String, local: PathBuf, is_dir: bool },
     Properties { path: String },
     Mkdir { path: String },
+    CreateFile { path: String },
     Delete { path: String, is_dir: bool },
     DetectEditors,
     OpenEditor { tab_id: usize, path: String, editor: String, cols: u16, rows: u16 },
-    OpenShell { tab_id: usize, cols: u16, rows: u16 },
+    OpenShell { tab_id: usize, cols: u16, rows: u16, cwd: Option<String> },
     TermInput { tab_id: usize, data: Vec<u8> },
     TermResize { tab_id: usize, cols: u16, rows: u16 },
     TermClose { tab_id: usize },
@@ -132,6 +133,18 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, tx: Sender<Event>, ctx: efr
                         Ok(_) => send(Event::Refresh),
                         Err(e) => send(Event::Error(format!("mkdir: {e}"))),
                     },
+                    Command::CreateFile { path } => {
+                        let r = async {
+                            let mut f = s.create(path).await?;
+                            tokio::io::AsyncWriteExt::shutdown(&mut f).await?;
+                            Ok::<_, anyhow::Error>(())
+                        }
+                        .await;
+                        match r {
+                            Ok(_) => send(Event::Refresh),
+                            Err(e) => send(Event::Error(format!("create: {e:#}"))),
+                        }
+                    }
                     Command::Properties { path } => {
                         let size = match &session {
                             Some(h) => match fs::du(h, &path).await {
@@ -199,10 +212,10 @@ pub async fn run(mut rx: UnboundedReceiver<Command>, tx: Sender<Event>, ctx: efr
                             }
                         }
                     }
-                    Command::OpenShell { tab_id, cols, rows } => {
+                    Command::OpenShell { tab_id, cols, rows, cwd } => {
                         if let Some(h) = &session {
                             let send_clone = Arc::clone(&send);
-                            match terminal::spawn_shell(h, tab_id, cols, rows, move |e| send_clone(e)).await {
+                            match terminal::spawn_shell(h, tab_id, cols, rows, cwd, move |e| send_clone(e)).await {
                                 Ok(t) => {
                                     terms.insert(tab_id, t);
                                 }

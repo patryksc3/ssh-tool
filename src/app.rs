@@ -24,7 +24,6 @@ pub struct BrowserState {
     pub path: String,
     pub path_input: String,
     pub entries: Vec<Entry>,
-    pub new_dir: String,
 }
 
 impl BrowserState {
@@ -33,7 +32,6 @@ impl BrowserState {
             path_input: path.clone(),
             path,
             entries: vec![],
-            new_dir: String::new(),
         }
     }
 }
@@ -105,6 +103,10 @@ pub struct App {
     // dialogs
     pub props: Option<Props>,
     pub confirm_del: Option<Entry>,
+    pub new_folder_dir: Option<String>,
+    pub new_folder_name: String,
+    pub new_file_dir: Option<String>,
+    pub new_file_name: String,
 
     // status bar
     pub status: String,
@@ -152,6 +154,10 @@ impl App {
             show_settings: false,
             props: None,
             confirm_del: None,
+            new_folder_dir: None,
+            new_folder_name: String::new(),
+            new_file_dir: None,
+            new_file_name: String::new(),
             status: initial_status,
             error: None,
             busy: false,
@@ -211,7 +217,7 @@ impl App {
         });
     }
 
-    pub fn open_shell_tab(&mut self) {
+    pub fn open_shell_tab(&mut self, cwd: Option<String>) {
         let id = self.alloc_tab_id();
         self.tabs.push(Tab {
             id,
@@ -222,6 +228,7 @@ impl App {
             tab_id: id,
             cols: DEFAULT_COLS,
             rows: DEFAULT_ROWS,
+            cwd,
         });
     }
 
@@ -254,6 +261,8 @@ impl App {
             || self.show_editor_picker
             || self.props.is_some()
             || self.confirm_del.is_some()
+            || self.new_folder_dir.is_some()
+            || self.new_file_dir.is_some()
     }
 
     pub fn active_browser_path(&self) -> Option<String> {

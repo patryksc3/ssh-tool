@@ -11,6 +11,8 @@ use crate::util::{human, join};
 pub fn show(app: &mut App, ctx: &egui::Context) {
     properties(app, ctx);
     confirm_delete(app, ctx);
+    new_file(app, ctx);
+    new_folder(app, ctx);
     editor_picker(app, ctx);
     settings(app, ctx);
 }
@@ -207,6 +209,80 @@ fn properties(app: &mut App, ctx: &egui::Context) {
         });
     if close {
         app.props = None;
+    }
+}
+
+fn new_file(app: &mut App, ctx: &egui::Context) {
+    let Some(dir) = app.new_file_dir.clone() else { return };
+    let t = app.t();
+    let mut create = false;
+    let mut cancel = false;
+
+    egui::Window::new(t.new_file)
+        .collapsible(false)
+        .resizable(false)
+        .show(ctx, |ui| {
+            ui.label(t.file_name);
+            let r = ui.text_edit_singleline(&mut app.new_file_name);
+            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                create = true;
+            }
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if ui.button(t.create).clicked() {
+                    create = true;
+                }
+                if ui.button(t.cancel).clicked() {
+                    cancel = true;
+                }
+            });
+        });
+
+    if create && !app.new_file_name.trim().is_empty() {
+        let path = join(&dir, app.new_file_name.trim());
+        app.send(Command::CreateFile { path });
+        app.new_file_name.clear();
+        app.new_file_dir = None;
+    } else if cancel {
+        app.new_file_name.clear();
+        app.new_file_dir = None;
+    }
+}
+
+fn new_folder(app: &mut App, ctx: &egui::Context) {
+    let Some(dir) = app.new_folder_dir.clone() else { return };
+    let t = app.t();
+    let mut create = false;
+    let mut cancel = false;
+
+    egui::Window::new(t.new_folder)
+        .collapsible(false)
+        .resizable(false)
+        .show(ctx, |ui| {
+            ui.label(t.folder_name);
+            let r = ui.text_edit_singleline(&mut app.new_folder_name);
+            if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                create = true;
+            }
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                if ui.button(t.create).clicked() {
+                    create = true;
+                }
+                if ui.button(t.cancel).clicked() {
+                    cancel = true;
+                }
+            });
+        });
+
+    if create && !app.new_folder_name.trim().is_empty() {
+        let path = join(&dir, app.new_folder_name.trim());
+        app.send(Command::Mkdir { path });
+        app.new_folder_name.clear();
+        app.new_folder_dir = None;
+    } else if cancel {
+        app.new_folder_name.clear();
+        app.new_folder_dir = None;
     }
 }
 

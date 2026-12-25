@@ -75,7 +75,7 @@ pub fn tab_bar(app: &mut App, ui: &mut egui::Ui) {
         app.close_tab(i);
     }
     if new_shell {
-        app.open_shell_tab();
+        app.open_shell_tab(None);
     }
     if new_browser {
         let start = app.active_browser_path().unwrap_or_else(|| app.home.clone());

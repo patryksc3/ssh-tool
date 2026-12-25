@@ -1,4 +1,4 @@
-//! File browser view: toolbar, file list, drag & drop.
+//! File browser view: navigation bar, file list, empty-space context menu, drag & drop.
 
 use eframe::egui;
 
@@ -11,15 +11,17 @@ impl App {
         let t = self.t();
         let tab_id = self.tabs[tab_idx].id;
         let mut go_path = None;
-        let mut mkdir_path = None;
         let mut upload_files = None;
+        let mut open_new_folder = None;
+        let mut open_new_file = None;
+        let mut open_term_cwd = None;
         let mut edit_file = None;
         let mut dl = None;
         let mut del = None;
         let mut prop = None;
 
         if let TabKind::Browser(b) = &mut self.tabs[tab_idx].kind {
-            // Toolbar
+            // Navigation toolbar
             ui.horizontal(|ui| {
                 if ui.button("⬆").on_hover_text(t.folder_up).clicked() {
                     go_path = Some(parent(&b.path));
@@ -33,25 +35,9 @@ impl App {
                     go_path = Some(b.path_input.clone());
                 }
             });
-            ui.horizontal(|ui| {
-                ui.add(
-                    egui::TextEdit::singleline(&mut b.new_dir)
-                        .hint_text(t.new_folder_hint)
-                        .desired_width(150.0),
-                );
-                if ui.button(t.create).clicked() && !b.new_dir.trim().is_empty() {
-                    mkdir_path = Some(join(&b.path, b.new_dir.trim()));
-                    b.new_dir.clear();
-                }
-                if ui.button(t.upload_files).clicked() {
-                    if let Some(files) = rfd::FileDialog::new().pick_files() {
-                        upload_files = Some((files, b.path.clone()));
-                    }
-                }
-            });
             ui.separator();
 
-            // File list
+            // File list + clickable empty space for context menu
             egui::ScrollArea::vertical()
                 .id_salt(("browser_scroll", tab_id))
                 .show(ui, |ui| {
@@ -63,7 +49,7 @@ impl App {
                                 if e.is_dir {
                                     go_path = Some(join(&b.path, &e.name));
                                 } else {
-                                    edit_file = Some((e.clone(), join(&b.path, &e.name)));
+                                    edit_file = Some(join(&b.path, &e.name));
                                 }
                             }
                             if !e.is_dir {
@@ -71,7 +57,7 @@ impl App {
                             }
                             r.context_menu(|ui| {
                                 if !e.is_dir && ui.button(t.edit).clicked() {
-                                    edit_file = Some((e.clone(), join(&b.path, &e.name)));
+                                    edit_file = Some(join(&b.path, &e.name));
                                     ui.close();
                                 }
                                 if ui.button(t.download).clicked() {
@@ -79,7 +65,7 @@ impl App {
                                     ui.close();
                                 }
                                 if ui.button(t.delete).clicked() {
-                                    del = Some((e.clone(), b.path.clone()));
+                                    del = Some(e.clone());
                                     ui.close();
                                 }
                                 if ui.button(t.properties).clicked() {
@@ -92,19 +78,60 @@ impl App {
                     if b.entries.is_empty() {
                         ui.weak(t.empty_drop_hint);
                     }
+
+                    // Remaining space below the entries acts as the empty-folder area for right-click
+                    let avail = ui.available_size();
+                    let min_h = avail.y.max(120.0);
+                    let (rect, _) = ui.allocate_exact_size(
+                        egui::vec2(avail.x.max(100.0), min_h),
+                        egui::Sense::hover(),
+                    );
+                    let empty_resp = ui.interact(
+                        rect,
+                        egui::Id::unique(("browser_empty", tab_id)),
+                        egui::Sense::click(),
+                    );
+                    empty_resp.context_menu(|ui| {
+                        if ui.button(format!("📄 {}", t.new_file)).clicked() {
+                            open_new_file = Some(b.path.clone());
+                            ui.close();
+                        }
+                        if ui.button(format!("📁 {}", t.new_folder)).clicked() {
+                            open_new_folder = Some(b.path.clone());
+                            ui.close();
+                        }
+                        if ui.button(format!("⬆ {}", t.upload_files)).clicked() {
+                            if let Some(files) = rfd::FileDialog::new().pick_files() {
+                                upload_files = Some((files, b.path.clone()));
+                            }
+                            ui.close();
+                        }
+                        if ui.button(format!(">_ {}", t.open_terminal_here)).clicked() {
+                            open_term_cwd = Some(b.path.clone());
+                            ui.close();
+                        }
+                    });
                 });
         }
 
         if let Some(path) = go_path {
             self.send(Command::List { tab_id, path });
         }
-        if let Some(path) = mkdir_path {
-            self.send(Command::Mkdir { path });
+        if let Some(dir) = open_new_file {
+            self.new_file_name.clear();
+            self.new_file_dir = Some(dir);
+        }
+        if let Some(dir) = open_new_folder {
+            self.new_folder_name.clear();
+            self.new_folder_dir = Some(dir);
         }
         if let Some((files, remote_dir)) = upload_files {
             self.send(Command::Upload { files, remote_dir });
         }
-        if let Some((_e, path)) = edit_file {
+        if let Some(cwd) = open_term_cwd {
+            self.open_shell_tab(Some(cwd));
+        }
+        if let Some(path) = edit_file {
             match self.editor.clone() {
                 Some(editor) => self.open_editor_tab(path, editor),
                 None => {
@@ -136,7 +163,7 @@ impl App {
                 });
             }
         }
-        if let Some((e, _dir)) = del {
+        if let Some(e) = del {
             self.confirm_del = Some(e);
         }
         if let Some((e, path)) = prop {
