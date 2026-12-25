@@ -59,8 +59,12 @@ impl App {
                         ui.horizontal(|ui| {
                             let icon = if e.is_dir { "📁" } else { "📄" };
                             let r = ui.selectable_label(false, format!("{icon} {}", e.name));
-                            if e.is_dir && r.double_clicked() {
-                                go_path = Some(join(&b.path, &e.name));
+                            if r.double_clicked() {
+                                if e.is_dir {
+                                    go_path = Some(join(&b.path, &e.name));
+                                } else {
+                                    edit_file = Some((e.clone(), join(&b.path, &e.name)));
+                                }
                             }
                             if !e.is_dir {
                                 ui.weak(human(e.size));
